@@ -10,3 +10,6 @@ plan.json
 state.json
 *.csv
 .disappear-local/
+client_secret*.json
+credentials.json
+google-client*.json

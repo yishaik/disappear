@@ -38,7 +38,7 @@ function parseList(text, field) {
 const projectGmail = item => ({
   id: String(item.id || ''), date: String(item.date || item.internalDate || ''), subject: String(item.subject || '').slice(0, 140),
 });
-function projectDrive(item) {
+export function projectDrive(item) {
   const permissions = Array.isArray(item.permissions) ? item.permissions.filter(p => p && !p.deleted) : [];
   const direct = permissions.filter(p => p.role !== 'owner');
   const audience = direct.some(p => p.type === 'anyone') ? 'anyone'

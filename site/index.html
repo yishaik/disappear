@@ -83,7 +83,7 @@ Dry-Run: true</div>
             <div>
               <div class="step-num">02 · REVIEW</div>
               <h3>Inspect the plan</h3>
-              <p>Use <code>runbook</code> for a local preview. Check the account, destination and potential impact. Every proposed action starts unapproved.</p>
+              <p>Use <code>runbook</code> for a local preview. If you want an agent to repeat checks, choose specific permissions with <code>access preview</code> and set a time limit.</p>
             </div>
           </article>
           <article class="step">
@@ -99,9 +99,9 @@ Dry-Run: true</div>
     <section id="prompt">
       <div class="wrap">
         <div class="kicker">Optional assistant</div>
-        <h2>Share a redacted summary</h2>
-        <div class="prompt-box"><span id="instructions">Use only my redacted summary. Prioritize the findings, separate completed checks from unknowns and explain what I should verify. Leave external tools closed. Stop after the local preview.</span><button type="button" class="copy-inline" data-copy="instructions" aria-live="polite">Copy</button></div>
-        <div class="prompt-note">Keep passwords, email addresses, exports and full plans private. <a href="SKILL.md">Read the assistant guide</a></div>
+        <h2>Share a summary or grant a session</h2>
+        <div class="prompt-box"><span id="instructions">Use only my redacted summary. Prioritize the findings, separate completed checks from unknowns and explain what I should verify. Stay local unless I explicitly grant a session. Use only the approved session checks.</span><button type="button" class="copy-inline" data-copy="instructions" aria-live="polite">Copy</button></div>
+        <div class="prompt-note">Agent access is off by default. Keep exports, OAuth files and passwords private. <a href="SKILL.md">Read the assistant guide</a></div>
       </div>
     </section>
   </main>

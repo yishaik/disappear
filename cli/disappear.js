@@ -78,6 +78,7 @@ function readJsonSafe(filePath, label = 'JSON file') {
 }
 
 const MANIFEST = [
+  { command: 'access', tier: 'opt_in', args: '<preview|start|run|mcp-config|mcp|status|stop> [options]', summary: 'Grant time-limited, scoped agent access. Disabled by default. See access --help.' },
   { command: 'onboard', tier: 'human_gated', args: '[--offline | --live]', summary: 'Interactive review. Live checks require opt-in.' },
   { command: 'start', tier: 'human_gated', args: '[--offline | --live]', summary: 'Alias for onboard' },
   { command: 'doctor', tier: 'read', args: '[--live] [--json]', summary: 'Detect local tools. Optionally query GitHub.' },
@@ -118,7 +119,7 @@ async function cmdHelp(subEntry = null) {
       package: 'disappear-cli',
       version,
       positioning: 'Local privacy review with optional live checks',
-      invariants: ['--offline overrides --live', 'local previews only for agents', 'interactive approval for browser and local actions'],
+      invariants: ['--offline overrides --live', 'agents preview locally unless the owner starts a scoped access session', 'interactive approval for browser and local actions'],
       commands: MANIFEST,
     }, null, 2)}\n`);
   }
@@ -433,7 +434,13 @@ async function cmdMark() {
   await out(res, (r) => console.log(`Marked ${r.updated.id} → ${r.updated.status}${r.updated.followUpBy ? ` (suggested follow-up by ${r.updated.followUpBy})` : ''}`));
 }
 
+async function cmdAccess() {
+  const access = await import('./access.js');
+  return access.cmdAccess(args.slice(1), die);
+}
+
 const ROUTES = {
+  access: cmdAccess,
   onboard: cmdOnboard,
   start: cmdOnboard,
   doctor: cmdDoctor, workspace: cmdWorkspace, audit: cmdAudit, scan: cmdScan,
@@ -447,6 +454,11 @@ const ROUTES = {
 
 if (rawCmd && rawCmd !== 'help' && rawCmd !== '-h' && rawCmd !== '--help' && args.slice(1).some((a) => a === '--help' || a === '-h')) {
   const entry = MANIFEST.find((c) => c.command === rawCmd);
+  if (entry && command === 'access') {
+    const { accessHelp } = await import('./access.js');
+    await out({ ...entry, usage: accessHelp }, () => console.log(accessHelp));
+    process.exit(0);
+  }
   if (entry) { await cmdHelp(entry); process.exit(0); }
 }
 

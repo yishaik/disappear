@@ -1,6 +1,6 @@
 {
   "name": "disappear-cli",
-  "version": "2.0.8-local.1",
+  "version": "2.0.8-local.2",
   "description": "Security-focused fork of Disappear with local previews and explicit network consent.",
   "homepage": "https://github.com/yishaik/disappear",
   "author": "Adam Gavish",
@@ -40,11 +40,12 @@
     "README.md",
     "AGENTS.md",
     "llms.txt",
-    "LICENSE"
+    "LICENSE",
+    "SECURITY.md"
   ],
   "scripts": {
     "check": "node scripts/check.mjs",
-    "eval": "node --test --test-concurrency=1 evals/verify.js evals/journeys.test.js evals/privacy.test.js",
+    "eval": "node --test --test-concurrency=1 evals/verify.js evals/journeys.test.js evals/privacy.test.js evals/access.test.js",
     "verify": "npm run check && npm run eval"
   },
   "private": true

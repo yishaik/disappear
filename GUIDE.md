@@ -37,3 +37,85 @@ The tracker expires after 60 days without a write. Expired items are cleared the
 4. For personal-data requests, confirm the destination on the service’s current official website, including any outside processor. Keep drafts private. Check applicable rights, requirements and deadlines yourself.
 
 Live Workspace checks query at most 20 items per request through compatible local helpers. Check helper identity, active account and scopes first. A detected executable can still fail to authenticate. Unknown results are not evidence of a clean account. Shared Drive files are only classified as public when permissions indicate access for anyone.
+
+## Independent agent sessions
+
+Use this mode when a local assistant should run checks on its own. An explicit owner grant is required for each session. A runbook, an old approval or the `--live` flag by itself cannot activate it.
+
+### 1. Pick one account and the smallest permission set
+
+| Permission | Agent result | Provider permission or tool |
+| --- | --- | --- |
+| `gmail` | Counts for two fixed searches for access notices and security incidents | `gmail.readonly` |
+| `drive` | Counts by sharing category for a sample of sensitive file names | `drive.metadata.readonly` |
+| `calendar` | Upcoming events and explicitly public events in the primary calendar over 30 days | `calendar.events.readonly` |
+| `drafts` | A single batch of unsent, unaddressed Gmail drafts, one per chosen broker | `gmail.compose` |
+| `github` | Two-factor status and public and private repository counts, where available | Local `gh api` with its existing login |
+
+Combine Google permissions with commas. Use a separate session for GitHub. Google also requests OpenID and email to check the signed-in account. Read checks look at up to 20 records per query. The `sampled` flag indicates more results or a partial search. A zero count only describes that query. The agent cannot supply its own search strings.
+
+### 2. Preview and open the session yourself
+
+Use a trusted terminal in the reviewed checkout. Run `node cli/disappear.js access --help` for all options. The offline preview needs no credentials.
+
+```sh
+node cli/disappear.js access preview --offline --allow gmail,drive --minutes 15
+```
+
+For Google, create a dedicated [Google Desktop OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Enable the Gmail, Drive or Calendar API for the selected operations. Configure the consent screen and add your account as a test user if applicable. Keep the downloaded client JSON in a private, unsynchronized folder outside the repository. Do not share it with an agent. The browser and terminal must run on the same computer.
+
+```sh
+node cli/disappear.js access start --live --allow gmail,drive --client ~/private/google-client.json --minutes 15 --max-runs 10
+```
+
+For GitHub, use an existing sign-in to [GitHub CLI](https://cli.github.com/manual/gh_auth_login) on github.com. Use an account with access appropriate for the task. The tool checks the expected login and numeric account ID. Missing private fields return null.
+
+```sh
+node cli/disappear.js access start --live --allow github --minutes 10 --max-runs 3
+```
+
+Enter the expected primary email or GitHub login at the prompt. Read the grant and type `ALLOW` to continue. Press Enter to cancel. For Google, approve the selected scopes in your browser. If the returned account or scopes differ, access stays closed. A Google token near expiry can shorten the session. Choose 1–60 minutes and 1–100 runs. The defaults are 15 minutes and 10 runs, including failures. Keep the terminal open.
+
+### 3. Give the agent only the printed run command
+
+The agent runs as a separate client on this computer through a restricted command wrapper. Use the printed session ID in place of `ID`. The owner broker holds the provider authorization. The agent can repeat a run or select fewer approved checks. One run can be in progress at a time.
+
+```sh
+node cli/disappear.js access status --session ID
+node cli/disappear.js access run --session ID --live --json
+node cli/disappear.js access run --session ID --live --only drive --json
+```
+
+The last example requires a grant containing Drive. Review the results for failed checks. Run commands return JSON and exit with an error if a requested check failed. A local session is independent of the tracking queue and does not mark its items done.
+
+### Connect a local MCP agent
+
+With the owner terminal running, print the configuration for the current session from another trusted terminal. For example, this exposes only the Drive check even if you also approved Gmail.
+
+~~~sh
+node cli/disappear.js access mcp-config --session ID --only drive
+~~~
+
+Use the resulting server entry with a local [MCP stdio client](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The adapter needs access to the local session directory under the same user. Grant the model only the named tools. It needs no general shell access. Keep the configuration private since it includes local paths and a session ID. No provider token is included.
+
+The adapter advertises fixed tools with no arguments. Each tool call uses one run. Omit the selection to expose all granted read checks. Drafts require explicit selection with `--only drafts` or a list including drafts. The adapter cannot start a session or add permissions. Refresh the configuration after starting a new session and remove old entries from the host.
+
+### Optional Gmail draft creation
+
+Read the [Gmail permission descriptions](https://developers.google.com/workspace/gmail/api/auth/scopes). Google's compose scope permits draft management and sending. This tool implements only draft creation. A read session does not request that scope.
+
+Choose approved data broker IDs from `access --help`. Check the template in the preview. Only the owner can choose the brokers, and the client must explicitly request drafts.
+
+```sh
+node cli/disappear.js access preview --allow drafts --draft-for whitepages,spokeo
+node cli/disappear.js access start --live --allow drafts --draft-for whitepages,spokeo --client ~/private/google-client.json --max-runs 1
+node cli/disappear.js access run --live --session ID --only drafts
+```
+
+Run the last command from the agent or a second terminal after sign-in. A regular read run never creates drafts. Each approved batch is attempted at most once per session, including after a timeout. If the outcome is unknown, inspect Gmail before trying again. Verify every recipient independently and send any message yourself.
+
+### 4. End the session
+
+Press Ctrl+C in the owner terminal or run `node cli/disappear.js access stop --session ID`. The session also ends on expiry or when the run budget is spent. Closing the broker prevents future use of that handle. It cannot undo provider requests already accepted. You can separately remove the app from [Google account connections](https://myaccount.google.com/connections).
+
+The local log at `~/.disappear-local/access.log` records lifecycle events, operation names, run numbers, timestamps and outcomes. It omits identities, message content, credentials, session keys and search results. See [SECURITY.md](SECURITY.md) for the trust assumptions.
