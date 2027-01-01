@@ -47,10 +47,10 @@ export async function classifyMentionUrl(rawUrl, { email = '', fullName = '', ha
   const domain = extractRegistrableDomain(safeUrl);
   const playbook = findPlaybook(domain);
   const isBroker = BROKER_DOMAINS.has(domain) || playbook?.tier === 'broker';
-  let verifiedEmail = playbook?.verifiedPrivacyEmail || '', contactSourceUrl = '';
-  if (!verifiedEmail && verifyContact && domain) {
+  let candidate = playbook?.privacyContactCandidate || '', contactSourceUrl = '';
+  if (!candidate && verifyContact && domain) {
     const check = await verifyPrivacyContact(domain, { timeoutMs: 4500 });
-    if (check.verifiedEmail) { verifiedEmail = check.verifiedEmail; contactSourceUrl = check.sourceUrl; }
+    if (check.candidate) { contactSourceUrl = check.sourceUrl; candidate = check.candidate; }
   }
   const actions = [];
   let primaryChannel = 'site_owner_erasure';
@@ -68,11 +68,8 @@ export async function classifyMentionUrl(rawUrl, { email = '', fullName = '', ha
 
   const subject = `Request to Remove or Anonymize Personal Mention — ${fullName || email || domain}`;
   const body = `Hello ${domain} Editorial / Privacy Team,\n\nI am writing to respectfully request the removal or anonymization of my personal information appearing on:\n${safeUrl}\n\nUnder applicable data protection principles (including GDPR Article 17 / CCPA Right to Delete where applicable), please remove my name${email ? ` and email (${email})` : ''} from this page or apply a "noindex" meta tag.\n\nThank you,\n${fullName || email || 'Account Holder'}`;
-  let gmailDraftUrl = '';
-  if (verifiedEmail) {
-    gmailDraftUrl = `https://mail.google.com/mail/?${new URLSearchParams({ view: 'cm', fs: '1', to: verifiedEmail, su: subject, body }).toString()}`;
-    actions.push({ type: 'email_site_owner', label: `Email ${verifiedEmail}`, url: gmailDraftUrl });
-  }
-  if (!isDeletedOnSource) actions.push({ type: 'google_refresh_outdated', label: 'After Removal: Refresh Google Cache', url: GOOGLE_REMOVAL_TOOLS.refreshOutdatedContent });
-  return { valid: true, url: safeUrl, domain, isBroker, primaryChannel, verifiedEmail, contactSourceUrl, actions, draftLetter: { to: verifiedEmail, subject, body, gmailDraftUrl } };
+  return {
+    valid: true, url: safeUrl, domain, isBroker, primaryChannel, candidate, contactSourceUrl,
+    requiresRecipientVerification: true, actions, draftLetter: { to: '', subject, body },
+  };
 }

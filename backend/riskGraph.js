@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { parseRfc4180Csv, extractRegistrableDomain, sanitizeExternalUrl } from '../shared/csv.js';
+import { passwordRows, extractRegistrableDomain, sanitizeExternalUrl } from '../shared/csv.js';
 import { inferDomainTier } from './playbooks.js';
 import { enrichServiceInfo } from './directory.js';
 
@@ -19,44 +19,19 @@ function makeClusterIdGenerator() {
   };
 }
 
-function isWeakPassword(pw) {
+export function isWeakPassword(pw) {
   const s = String(pw || '');
-  if (s.length < 15) return true; // NIST SP 800-63B 2025 passphrase standard
+  if (s.length < 15) return true;
   if (/^(password|123456|qwerty|admin|letmein|welcome)/i.test(s)) return true;
   return false;
 }
 
-function parseCsvAccounts(csvText) {
-  const rows = parseRfc4180Csv(csvText);
-  if (rows.length < 2) return [];
-  const header = rows[0].map((h) => h.trim().toLowerCase());
-  const nameIdx = header.findIndex((h) => h.includes('name') || h.includes('title'));
-  const urlIdx = header.findIndex((h) => h.includes('url') || h.includes('website') || h.includes('origin'));
-  const userIdx = header.findIndex((h) => h.includes('user') || h.includes('login') || h.includes('email'));
-  const passIdx = header.findIndex((h) => h.includes('pass'));
-  if (passIdx === -1) return [];
-
-  const accounts = [];
-  for (let i = 1; i < rows.length; i += 1) {
-    const r = rows[i];
-    const password = r[passIdx];
-    if (password === undefined || password === '') continue;
-    accounts.push({
-      name: (nameIdx >= 0 ? r[nameIdx] : '') || '',
-      url: (urlIdx >= 0 ? r[urlIdx] : '') || '',
-      username: (userIdx >= 0 ? r[userIdx] : '') || '',
-      password,
-    });
-  }
-  return accounts;
-}
-
 /**
- * Builds a 100% local Minimum-Cut Identity Risk Graph from saved passwords + optional breaches.
- * NEVER retains or returns raw passwords — passwords are immediately hashed into opaque cluster IDs.
+ * Group passwords locally. Raw values exist in process memory during parsing.
+ * Return only opaque, per-run cluster IDs.
  */
 export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains = [] } = {}) {
-  const rawAccounts = Array.isArray(accounts) ? accounts : parseCsvAccounts(csvText);
+  const rawAccounts = Array.isArray(accounts) ? accounts : passwordRows(csvText);
   const breachedSet = new Set(
     (breachedDomains || []).map((d) => extractRegistrableDomain(d) || String(d).toLowerCase()).filter(Boolean)
   );
@@ -65,8 +40,8 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
   const nextClusterId = makeClusterIdGenerator();
   const clusterMap = new Map();
   const normalized = rawAccounts.map((acc, idx) => {
-    const tierInfo = inferDomainTier(acc.url || acc.name);
-    const domain = tierInfo.domain || extractRegistrableDomain(acc.url || acc.name);
+    const tierInfo = acc.url ? inferDomainTier(acc.url) : { tier: 'standard', domain: '', riskWeight: 20 };
+    const domain = tierInfo.tier === 'local_noise' ? '' : tierInfo.domain || '';
     const clusterId = nextClusterId(acc.password);
     const weak = isWeakPassword(acc.password);
     const breached = Boolean(domain && breachedSet.has(domain));
@@ -92,7 +67,7 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
 
     return {
       id: `acc_${idx}`,
-      name: acc.name || pb?.name || domain || 'Unknown Site',
+      name: pb?.name || domain || 'Entry ' + (idx + 1),
       domain,
       tier: tierInfo.tier,
       baseWeight: tierInfo.riskWeight,
@@ -102,10 +77,10 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
       supportsPasskey: Boolean(pb?.supportsPasskey),
       passkeyUrl: sanitizeExternalUrl(pb?.passkeyUrl || ''),
       changePasswordUrl: sanitizeExternalUrl(
-        pb?.changePasswordUrl || (domain && tierInfo.tier !== 'local_noise' ? `https://${domain}/.well-known/change-password` : '')
+        pb?.changePasswordUrl || ''
       ),
       deleteUrl: sanitizeExternalUrl(pb?.deleteUrl || dirInfo?.deleteUrl || ''),
-      verifiedPrivacyEmail: pb?.verifiedPrivacyEmail || dirInfo?.privacyEmail || '',
+      privacyContactCandidate: pb?.privacyContactCandidate || dirInfo?.privacyEmail || '',
       steps: pb?.steps || [],
     };
   });
@@ -114,7 +89,7 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
   const buckets = {
     fixToday: [],       // Crown jewels, financial, identity, or reused-with-crown-jewel bridges
     passkeyUpgrade: [], // Active work/commerce sites supporting 1-click Passkeys
-    deleteInstead: [],  // Breached or reused low-value/dormant accounts -> GDPR delete instead of rotate
+    review: [],  // Other breached, weak or reused accounts
     pruneNoise: [],     // Local/router/intranet entries -> remove from password manager
     lowPriority: [],    // Unique strong passwords on non-breached standard sites
   };
@@ -131,7 +106,7 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
         reusedCount: cluster.count,
         action: 'prune_noise',
         riskPoints: 0,
-        reason: 'Local / intranet / router entry — remove from cloud password vault.',
+        reason: 'Local account. Review separately and keep recovery access.',
       });
       continue;
     }
@@ -139,7 +114,7 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
     let riskPoints = 0;
     const reasons = [];
 
-    // Power-law blast-radius weighting: a bank/email/identity takeover is ~50-100x worse than a dormant forum.
+    // Heuristic priority weights. These are not measured probabilities.
     if (CROWN_TIERS.has(item.tier)) {
       riskPoints += Math.round((item.baseWeight * item.baseWeight) / 4); // 90..100 -> 2025..2500
       reasons.push(`High-value ${item.tier.replace('_', ' ')} account`);
@@ -164,7 +139,7 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
 
     if (item.weak) {
       riskPoints += CROWN_TIERS.has(item.tier) ? 300 : 5;
-      reasons.push('Below 15-char NIST 2025 passphrase standard');
+      reasons.push('Short or matches a common password pattern');
     }
 
     if (item.supportsPasskey) {
@@ -192,14 +167,16 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
       buckets.passkeyUpgrade.push(enriched);
       totalRiskPoints += riskPoints;
     } else if (reused || item.breached) {
-      enriched.action = 'delete_account';
-      enriched.targetUrl = item.deleteUrl || item.changePasswordUrl;
-      buckets.deleteInstead.push(enriched);
+      enriched.action = item.changePasswordUrl ? 'rotate_password' : 'manual_review';
+      enriched.targetUrl = item.changePasswordUrl;
+      buckets.review.push(enriched);
       totalRiskPoints += riskPoints;
     } else if (item.weak) {
       enriched.action = 'rotate_password';
       enriched.targetUrl = item.changePasswordUrl;
-      buckets.lowPriority.push(enriched);
+      if (!item.changePasswordUrl) enriched.action = 'manual_review';
+      buckets.review.push(enriched);
+      totalRiskPoints += riskPoints;
     } else {
       enriched.action = 'keep';
       enriched.targetUrl = '';
@@ -210,13 +187,13 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
   // Sort every bucket by highest riskPoints first
   buckets.fixToday.sort((a, b) => b.riskPoints - a.riskPoints);
   buckets.passkeyUpgrade.sort((a, b) => b.riskPoints - a.riskPoints);
-  buckets.deleteInstead.sort((a, b) => b.riskPoints - a.riskPoints);
+  buckets.review.sort((a, b) => b.riskPoints - a.riskPoints);
 
-  // Build Minimum-Cut ordered remediation queue + cumulative risk reduction curve
+  // Report cumulative share of weight among queued items only.
   const orderedActions = [
     ...buckets.fixToday,
     ...buckets.passkeyUpgrade,
-    ...buckets.deleteInstead,
+    ...buckets.review,
   ].sort((a, b) => b.riskPoints - a.riskPoints);
 
   let cumulative = 0;
@@ -236,12 +213,12 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
       tier: act.tier,
       action: act.action,
       targetUrl: act.targetUrl,
-      verifiedPrivacyEmail: act.verifiedPrivacyEmail,
+      privacyContactCandidate: act.privacyContactCandidate,
       supportsPasskey: act.supportsPasskey,
       clusterId: act.clusterId,
       reusedCount: act.reusedCount,
       riskPoints: act.riskPoints,
-      cumulativeRiskReducedPct: pct,
+      cumulativeWeightPct: pct,
       reasons: act.reasons,
       steps: act.steps,
     };
@@ -263,17 +240,20 @@ export function buildRiskGraph({ csvText = '', accounts = null, breachedDomains 
     generatedAt: new Date().toISOString(),
     summary: {
       totalAccounts: normalized.length,
+      weakAccounts: normalized.filter(i => i.weak).length,
+      weakOutsideQueue: buckets.pruneNoise.filter(i => i.weak).length,
+      queuedAccounts: orderedActions.length,
       fixTodayCount: buckets.fixToday.length,
       passkeyUpgradeCount: buckets.passkeyUpgrade.length,
-      deleteInsteadCount: buckets.deleteInstead.length,
+      reviewCount: buckets.review.length,
       pruneNoiseCount: buckets.pruneNoise.length,
       reusedClusterCount: reusedClusters.length,
       minimumCutCount: cutoffCount,
-      minimumCutRiskReducedPct: cutoffPct,
+      queueWeightPct: cutoffPct,
       headline:
         cutoffCount > 0
-          ? `Complete the top ${cutoffCount} actions to eliminate ${cutoffPct}% of your real-world takeover risk.`
-          : 'No high-risk password exposures detected.',
+          ? `The first ${cutoffCount} items cover ${cutoffPct}% of queue weight, an estimate for prioritization only.`
+          : 'No items in the prioritized queue. Review excluded local entries separately.',
     },
     reusedClusters,
     buckets,

@@ -1,13 +1,13 @@
 {
   "name": "disappear-cli",
-  "version": "2.0.8",
-  "description": "Privacy CLI built for AI agents, operated by humans. 100% local, zero-dependency toolkit for grounded security audits, Minimum-Cut password triage, verified Site Playbooks, zero-bounce GDPR/CCPA deletion, and 3-tier human-approved remediation.",
-  "homepage": "https://disappear.gavish.ai",
+  "version": "2.0.8-local.1",
+  "description": "Security-focused fork of Disappear with local previews and explicit network consent.",
+  "homepage": "https://github.com/yishaik/disappear",
   "author": "Adam Gavish",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": "^22.0.0 || ^24.0.0 || ^26.0.0"
   },
   "keywords": [
     "privacy",
@@ -23,17 +23,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/agavish/disappear.git"
-  },
-  "bugs": {
-    "url": "https://github.com/agavish/disappear/issues"
-  },
-  "publishConfig": {
-    "access": "public"
+    "url": "git+https://github.com/yishaik/disappear.git"
   },
   "bin": {
-    "disappear": "cli/disappear.js",
-    "disappear-cli": "cli/disappear.js"
+    "disappear-local": "cli/disappear.js"
   },
   "files": [
     "backend",
@@ -50,8 +43,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check backend/directory.js && node --check backend/playbooks.js && node --check backend/riskGraph.js && node --check backend/mentionsRadar.js && node --check backend/privacyVerifier.js && node --check backend/auditors.js && node --check backend/executor.js && node --check shared/csv.js && node --check cli/disappear.js && node --check cli/autopilot.js && node --check cli/tui.js && node --check cli/prompt.js && node --check cli/onboard.js && node --check cli/wizard.js && node --check evals/verify.js && node --check evals/journeys.test.js",
-    "eval": "node --test evals/verify.js evals/journeys.test.js",
+    "check": "node scripts/check.mjs",
+    "eval": "node --test --test-concurrency=1 evals/verify.js evals/journeys.test.js evals/privacy.test.js",
     "verify": "npm run check && npm run eval"
-  }
+  },
+  "private": true
 }

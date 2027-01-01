@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { writePrivate } from '../shared/privateFiles.js';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -13,8 +14,8 @@ const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 const DATA_SOURCES = [
   { value: 'local', label: 'Local Machine, SSH & Git Hygiene', hint: '0 auth · FileVault, ~/.ssh, .env, git secrets', checked: true },
-  { value: 'breaches', label: 'Public Breach Scan (Email)', hint: '0 auth · deduped company breaches, combo-lists separated', checked: true },
-  { value: 'passwords', label: 'Password Manager CSV Triage', hint: '0 auth · 100% local Minimum-Cut Risk Graph (0 leaks)', checked: false },
+  { value: 'breaches', label: 'Public Breach Scan (Email)', hint: 'Requires --live and sends your email to XposedOrNot', checked: true },
+  { value: 'passwords', label: 'Password Manager CSV Triage', hint: 'Local analysis of a sensitive export', checked: false },
   { value: 'google', label: 'Google Workspace (Gmail · Drive · Calendar)', hint: 'optional CLI · zero-auth fallbacks included', checked: false },
   { value: 'dev', label: 'GitHub & Developer CLIs (gh / cloud / stripe)', hint: 'optional read-only `gh` check + key playbooks', checked: false },
   { value: 'mentions', label: 'Data Brokers & Web Mentions Radar', hint: '0 auth · 12 brokers + Google Results About You', checked: false },
@@ -31,14 +32,14 @@ async function ask(rl, prompt) {
  * 3) Grounded findings -> 4) Multi-select removals & choose HOW -> 5) Stage plan & optional act.
  */
 export async function runOnboard({
-  offline = false,
+  offline = true,
   input = defaultInput,
   output = defaultOutput,
   isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY),
   useLinePrompts = false,
 } = {}) {
   const summary = { selectedSources: [], findingsCount: 0, selectedRemovals: 0, removalMethod: '', planPath: '', aborted: false };
-  console.log(renderCloakBanner({ subtitle: 'GUIDED ONBOARDING · 100% CLI · ZERO SERVER' }));
+  console.log(renderCloakBanner({ subtitle: 'GUIDED ONBOARDING · LOCAL PREVIEW' }));
 
   const sharedRl = useLinePrompts ? readline.createInterface({ input, output }) : null;
   const getRl = () => sharedRl || readline.createInterface({ input, output });
@@ -57,7 +58,7 @@ export async function runOnboard({
     });
     summary.selectedSources = selectedSources;
     if (!selectedSources.length) {
-      console.log(`  ${style.muted('No sources selected. Run `disappear onboard` anytime.')}\n`);
+      console.log(`  ${style.muted('No sources selected. Run `node cli/disappear.js onboard` anytime.')}\n`);
       return summary;
     }
 
@@ -85,7 +86,7 @@ export async function runOnboard({
         console.log(renderCard('ONBOARD · Public Breach Scan (0 Auth)', [
           'Queries XposedOrNot for public breaches, dedupes by domain, and separates uncontactable combo-lists.',
         ]));
-        const email = await ask(rl, '  Email address to scan (or [Enter] to skip): ');
+        const email = await ask(rl, offline ? '  Offline. Email scan skipped. Press [Enter] to continue: ' : '  Send email address to XposedOrNot (or [Enter] to skip): ');
         if (email === null) { summary.aborted = true; return summary; }
         if (email && !offline && EMAIL_RE.test(email)) {
           userEmail = email.toLowerCase();
@@ -95,26 +96,26 @@ export async function runOnboard({
           ]);
           try {
             const resp = await fetch(`https://api.xposedornot.com/v1/breach-analytics?email=${encodeURIComponent(userEmail)}`, {
-              signal: AbortSignal.timeout(8000),
+              redirect: 'error', signal: AbortSignal.timeout(8000),
               headers: { 'User-Agent': 'DisappearCLI/2.0', Accept: 'application/json' },
             });
             if (resp.ok) {
-              const items = ((await resp.json())?.ExposedBreaches?.breaches_details || []).map((it) => {
+              const items = (await resp.json()).ExposedBreaches.breaches_details.map((it) => {
                 const name = String(it.breach || 'Unknown').trim();
                 const exposedData = String(it.xposed_data || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean);
                 const pb = findPlaybook(it.domain || name);
                 const e = enrichServiceInfo(name, it.domain || '');
-                return { serviceName: name, domain: pb?.domain || e.domain, isComboList: Boolean(e.isComboList), breachDate: it.xposed_date || 'Unknown', exposedData, severity: classifySeverity(exposedData), deleteUrl: pb?.deleteUrl || e.deleteUrl, privacyEmail: pb ? (pb.verifiedPrivacyEmail || '') : e.privacyEmail };
+                return { serviceName: name, domain: pb?.domain || e.domain, isComboList: Boolean(e.isComboList), breachDate: it.xposed_date || 'Unknown', exposedData, severity: classifySeverity(exposedData), deleteUrl: pb?.deleteUrl || e.deleteUrl, privacyEmail: pb ? (pb.privacyContactCandidate || '') : e.privacyEmail };
               });
               const deduped = dedupeBreachesByDomain(items);
               const actionable = deduped.filter((b) => !b.isComboList);
               findingLines.push(`${badge(actionable.length ? 'warn' : 'pass', `${actionable.length} breaches`)}  Email scan (${userEmail}): ${actionable.length} actionable (${deduped.length - actionable.length} combo-lists separated)`);
               for (const b of actionable.slice(0, 8)) {
-                candidates.push({ id: `breach_${b.domain || b.serviceName}`, category: 'delete_account', target: b.serviceName, exactAction: `Delete/close breached account on ${b.serviceName}`, url: b.deleteUrl, privacyEmail: b.privacyEmail, irreversible: true, source: 'breaches' });
+                candidates.push({ id: 'breach_' + (candidates.length + 1), category: 'manual_review', target: b.domain || b.serviceName, exactAction: `Review breach report for ${b.serviceName}`, url: b.deleteUrl, privacyEmail: b.privacyEmail, irreversible: true, source: 'breaches' });
               }
             } else if (resp.status === 404) {
               findingLines.push(`${badge('pass', 'clean')}  Email scan (${userEmail}): 0 public breaches found`);
-            }
+            } else throw new Error('Provider unavailable');
           } catch {
             findingLines.push(`${badge('warn', 'offline')}  Email scan skipped (XposedOrNot unreachable)`);
           }
@@ -122,8 +123,8 @@ export async function runOnboard({
       }
 
       if (selectedSources.includes('passwords')) {
-        console.log(renderCard('ONBOARD · Password Manager CSV Triage (100% Local · 0 Leaks)', [
-          'Hashed in-memory only — zero raw passwords ever leave your machine or enter LLM context.',
+        console.log(renderCard('ONBOARD · Password Manager CSV Triage (local)', [
+          'Use a private local terminal. Keep the export and output away from chat and shared drives.',
           '',
           `${style.bold('How to export your passwords CSV (takes ~15 sec):')}`,
           `  ${style.bold('Chrome:')}          Open chrome://password-manager/settings → Export passwords → Download file`,
@@ -139,12 +140,12 @@ export async function runOnboard({
         if (csvIn) {
           const cleaned = csvIn.trim().replace(/^['"]+|['"]+$/g, '').replace(/\\([ ()'"&])/g, '$1').trim();
           const resolved = path.resolve(cleaned.replace(/^~/, os.homedir()));
-          if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          if (fs.existsSync(resolved) && fs.lstatSync(resolved).isFile()) {
             const { buildRiskGraph } = await import('../backend/riskGraph.js');
             const rg = buildRiskGraph({ csvText: fs.readFileSync(resolved, 'utf8') });
-            findingLines.push(`${badge('warn', `${rg.summary.minimumCutCount} Crown Jewels`)}  Password Triage: ${rg.summary.headline}`);
+            findingLines.push(`${badge('warn', `${rg.summary.minimumCutCount} priority items`)}  Password Triage: ${rg.summary.headline}`);
             for (const i of rg.minimumCutQueue.slice(0, 8)) {
-              candidates.push({ id: `pw_${i.rank}_${i.domain || i.name}`, category: i.action, target: i.name, exactAction: `${i.action.replace(/_/g, ' ')} on ${i.domain || i.name} (cum. risk cut ${i.cumulativeRiskReducedPct}%)`, url: i.targetUrl || '', privacyEmail: i.verifiedPrivacyEmail || '', irreversible: i.action === 'delete_account', source: 'passwords' });
+              candidates.push({ id: `pw_${i.rank}`, category: i.action, target: i.domain || i.name, exactAction: `${i.action.replace(/_/g, ' ')} on ${i.domain || i.name} (queue weight ${i.cumulativeWeightPct}%)`, url: i.targetUrl || '', privacyEmail: i.privacyContactCandidate || '', irreversible: i.action === 'delete_account', source: 'passwords' });
             }
             console.log(`  ${badge('pass', 'triaged')}  ${rg.summary.headline}`);
             console.log(`  ${style.ochre('Reminder:')} Delete ${resolved} (and empty Trash) once you finish!\n`);
@@ -159,14 +160,14 @@ export async function runOnboard({
         const ready = ['gmail', 'drive', 'calendar'].filter((k) => ws.onboarding[k].status === 'ready');
         console.log(renderCard('ONBOARD · Google Workspace (Gmail · Drive · Calendar)', [
           `Detected local CLIs: ${ready.length ? ready.join(', ') : 'None (zero-auth fallbacks active)'}`,
-          `OAuth Alerts: ${ws.gmail.oauthAlerts.length} · Sensitive Drive Files: ${ws.drive.sensitiveFiles.length} · Calendar Events: ${ws.calendar.upcomingEvents.length}`,
-          `Zero-auth OAuth review URL: ${ws.gmail.fallbackUrl}`,
+          `OAuth Alerts: ${ws.gmail.oauthAlerts?.length ?? 'unknown'} · Sensitive Drive Files: ${ws.drive.sensitiveFiles?.length ?? 'unknown'} · Calendar Events: ${ws.calendar.upcomingEvents?.length ?? 'unknown'}`,
+          `Google connections URL: ${ws.gmail.fallbackUrl}`,
         ]));
-        findingLines.push(`${badge(ready.length ? 'pass' : 'info', 'Google')}  CLIs ready: ${ready.join(', ') || 'none'} · OAuth alerts: ${ws.gmail.oauthAlerts.length} · Drive files: ${ws.drive.sensitiveFiles.length}`);
+        findingLines.push(`${badge('info', 'Google')}  CLIs detected: ${ready.join(', ') || 'none'} · OAuth alerts: ${ws.gmail.oauthAlerts?.length ?? 'unknown'} · Drive files: ${ws.drive.sensitiveFiles?.length ?? 'unknown'}`);
         const oauthIn = await ask(rl, '  Unused Google OAuth apps to revoke, comma-separated (or [Enter] to skip): ');
         if (oauthIn === null) { summary.aborted = true; return summary; }
         for (const app of oauthIn.split(',').map((s) => s.trim()).filter(Boolean)) {
-          candidates.push({ id: `oauth_${app.toLowerCase().replace(/[^a-z0-9]/g, '_')}`, category: 'revoke_oauth', target: app, exactAction: `Revoke Google OAuth access for "${app}"`, url: 'https://myaccount.google.com/connections?filters=3,4', privacyEmail: '', irreversible: true, source: 'google' });
+          candidates.push({ id: 'oauth_' + (candidates.length + 1), category: 'revoke_oauth', target: app, exactAction: `Revoke Google OAuth access for "${app}"`, url: 'https://myaccount.google.com/connections?filters=3,4', privacyEmail: '', irreversible: true, source: 'google' });
         }
       }
 
@@ -192,8 +193,8 @@ export async function runOnboard({
           findingLines.push(`${badge('info', `${dorks.length} dorks`)}  Web Mentions Radar ready for "${fullName}"`);
         }
         candidates.push(
-          { id: 'google_results_about_you', category: 'deindex_google', target: 'Google Results About You', exactAction: 'Enable automatic PII & Gov ID de-indexing on Google Search', url: GOOGLE_REMOVAL_TOOLS.resultsAboutYou, privacyEmail: '', irreversible: false, source: 'mentions' },
-          { id: 'broker_whitepages', category: 'delete_account', target: 'Whitepages', exactAction: 'Submit people-search suppression request on Whitepages', url: 'https://www.whitepages.com/suppression-requests', privacyEmail: 'privacy@whitepages.com', irreversible: true, source: 'mentions' },
+          { id: 'google_results_about_you', category: 'deindex_google', target: 'Google Results About You', exactAction: 'Review Google Results About You monitoring settings', url: GOOGLE_REMOVAL_TOOLS.resultsAboutYou, privacyEmail: '', irreversible: false, source: 'mentions' },
+          { id: 'broker_whitepages', category: 'delete_account', target: 'Whitepages', exactAction: 'Review Whitepages suppression options', url: 'https://www.whitepages.com/suppression-requests', privacyEmail: 'privacy@whitepages.com', irreversible: true, source: 'mentions' },
         );
       }
     } finally {
@@ -202,10 +203,10 @@ export async function runOnboard({
 
     // PHASE 3: Findings Summary
     summary.findingsCount = candidates.length;
-    console.log(renderCard(`PHASE 2 / 4 · Grounded Findings (${candidates.length} actionable items)`, findingLines.length ? findingLines : ['No issues found.']));
+    console.log(renderCard(`PHASE 2 / 4 · Grounded Findings (${candidates.length} actionable items)`, findingLines.length ? findingLines : ['No findings returned.']));
 
     if (!candidates.length) {
-      console.log(`  ${style.pineBold('✓ Nothing needs removal right now.')}\n`);
+      console.log(`  ${style.pineBold('No items queued. Check for skipped or failed sources.')}\n`);
       return summary;
     }
 
@@ -236,11 +237,11 @@ export async function runOnboard({
     const method = await singleSelect({
       title: 'How would you like to process selected removals?',
       options: [
-        { value: 'portal_and_act', label: 'Run `disappear act` now (step-by-step 3-Tier Approval Gate)', hint: 'Approve & open each verified portal/fix right here' },
-        { value: 'gdpr_drafts', label: 'Show GDPR Art. 17 / CCPA §1798.105 drafts + save plan.json', hint: 'Uses verified zero-bounce privacy emails only (portal-only where unverified)' },
-        { value: 'plan_only', label: 'Save to ~/.disappear/plan.json for later', hint: 'Run `disappear act --plan ~/.disappear/plan.json` whenever ready' },
+        { value: 'portal_and_act', label: offline ? 'Save plan (offline)' : 'Review now in your terminal', hint: offline ? 'No browser actions' : 'Confirm each action separately' },
+        { value: 'gdpr_drafts', label: 'Show candidate contacts and save plan.json', hint: 'Confirm each recipient independently before using it' },
+        { value: 'plan_only', label: 'Save to ~/.disappear-local/plan.json for later', hint: 'Run `node cli/disappear.js act --plan ~/.disappear-local/plan.json` whenever ready' },
       ],
-      defaultIndex: 0,
+      defaultIndex: offline ? 2 : 0,
       input,
       output,
       rl: sharedRl,
@@ -248,36 +249,36 @@ export async function runOnboard({
     summary.removalMethod = method;
 
     const plan = buildActionPlan({ actions: chosen });
-    const planDir = path.join(os.homedir(), '.disappear');
+    const planDir = path.join(os.homedir(), '.disappear-local');
     fs.mkdirSync(planDir, { recursive: true, mode: 0o700 });
     const planPath = path.join(planDir, 'plan.json');
-    fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    writePrivate(planPath, plan);
     summary.planPath = planPath;
 
     if (method === 'gdpr_drafts') {
       const draftLines = chosen.map((c) =>
         c.privacyEmail
-          ? `${badge('pass', 'verified email')}  ${style.bold(c.target)} → ${c.privacyEmail} (GDPR Art. 17 / CCPA §1798.105)`
+          ? `${badge('info', 'check recipient')}  ${style.bold(c.target)} → ${c.privacyEmail} (GDPR Art. 17 / CCPA §1798.105)`
           : `${badge('info', 'portal only')}     ${style.bold(c.target)} → ${c.url || 'Manual portal'}`
       );
-      console.log(renderCard('PHASE 4 / 4 · Zero-Bounce Deletion Channels & Plan Saved', [...draftLines, '', `Plan saved: ${planPath} (0600)`]));
-      if (!sharedRl) {
+      console.log(renderCard('PHASE 4 / 4 · Candidate Channels & Plan Saved', [...draftLines, '', `Plan saved: ${planPath} (0600)`]));
+      if (!offline && !sharedRl) {
         const confirmRl = readline.createInterface({ input, output });
-        const runNow = await ask(confirmRl, '  Run `disappear act` step-by-step right now? [y/N]: ');
+        const runNow = await ask(confirmRl, '  Run `node cli/disappear.js act` step-by-step right now? [y/N]: ');
         confirmRl.close();
-        if (runNow && /^(y|yes)$/i.test(runNow)) {
+        if (!offline && runNow && /^(y|yes)$/i.test(runNow)) {
           if (typeof input.resume === 'function') input.resume();
           await executeActionPlan(plan, { isInteractiveTty, input, output });
         }
       }
-    } else if (method === 'portal_and_act') {
-      console.log(renderCard('PHASE 4 / 4 · Running `disappear act` (3-Tier Human Approval Gate)', [`Plan saved: ${planPath} (0600)`]));
+    } else if (!offline && method === 'portal_and_act') {
+      console.log(renderCard('PHASE 4 / 4 · Running `node cli/disappear.js act` (3-Tier Human Approval Gate)', [`Plan saved: ${planPath} (0600)`]));
       if (typeof input.resume === 'function') input.resume();
       await executeActionPlan(plan, { isInteractiveTty, input, output });
     } else {
       console.log(renderCard('PHASE 4 / 4 · Action Plan Staged (0 Mutations Executed)', [
         `Saved ${plan.totalActions} actions (all approved=false) to: ${planPath}`,
-        `Run ${style.bold(`disappear act --plan ${planPath}`)} whenever you're ready to approve step-by-step.`,
+        `Run ${style.bold(`node cli/disappear.js act --plan ${planPath}`)} whenever you're ready to approve step-by-step.`,
       ]));
     }
     return summary;

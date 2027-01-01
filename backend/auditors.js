@@ -27,18 +27,32 @@ async function safeExec(cmd, args, timeout = 3500, maxBuffer = 4 * 1024 * 1024) 
   catch { return { ok: false, out: '' }; }
 }
 
-const parseList = (text) => {
-  if (!text) return [];
+function parseList(text, field) {
   try {
-    const p = JSON.parse(text);
-    return Array.isArray(p) ? p : (p.messages || p.files || p.items || p.events || [p]);
-  } catch { return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
-};
+    const parsed = JSON.parse(text);
+    const list = Array.isArray(parsed) ? parsed : parsed[field] ?? parsed.items;
+    return Array.isArray(list) && list.every(x => x && typeof x === 'object' && !Array.isArray(x)) ? list : null;
+  } catch { return null; }
+}
 
-/** Strict minimal metadata projection — never leaks email bodies/snippets, Drive descriptions, or attendee lists. */
-const projectGmail = (item) => (typeof item === 'object' && item ? { id: String(item.id || ''), date: String(item.date || item.internalDate || ''), subject: String(item.subject || '').slice(0, 140) } : { id: '', date: '', subject: String(item).slice(0, 140) });
-const projectDrive = (item) => (typeof item === 'object' && item ? { id: String(item.id || ''), name: String(item.name || '').slice(0, 120), mimeType: String(item.mimeType || ''), isPublic: Boolean(item.shared || item.isPublic) } : { id: '', name: String(item).slice(0, 120), mimeType: '', isPublic: false });
-const projectCalendar = (item) => (typeof item === 'object' && item ? { id: String(item.id || ''), summary: String(item.summary || '').slice(0, 120), visibility: String(item.visibility || 'default') } : { id: '', summary: String(item).slice(0, 120), visibility: 'default' });
+const projectGmail = item => ({
+  id: String(item.id || ''), date: String(item.date || item.internalDate || ''), subject: String(item.subject || '').slice(0, 140),
+});
+function projectDrive(item) {
+  const permissions = Array.isArray(item.permissions) ? item.permissions.filter(p => p && !p.deleted) : [];
+  const direct = permissions.filter(p => p.role !== 'owner');
+  const audience = direct.some(p => p.type === 'anyone') ? 'anyone'
+    : direct.some(p => p.type === 'domain') ? 'domain'
+    : direct.some(p => ['user', 'group'].includes(p.type)) ? 'restricted'
+    : item.shared === false ? 'private' : 'unknown';
+  return {
+    id: String(item.id || ''), name: String(item.name || '').slice(0, 120), mimeType: String(item.mimeType || ''),
+    audience, isPublic: audience === 'unknown' ? null : audience === 'anyone',
+  };
+}
+const projectCalendar = item => ({
+  id: String(item.id || ''), summary: String(item.summary || '').slice(0, 120), visibility: String(item.visibility || 'default'),
+});
 
 export async function auditLocalMachine({ live = false } = {}) {
   const platform = process.platform, home = os.homedir(), cwd = process.cwd(), checks = [];
@@ -90,10 +104,11 @@ export async function auditLocalMachine({ live = false } = {}) {
 
   let maxPts = 0, earnedPts = 0;
   for (const ch of checks) {
+    if (ch.status === 'info') continue;
     maxPts += ch.weight;
-    earnedPts += ch.status === 'pass' ? ch.weight : ch.status === 'info' ? Math.round(ch.weight * 0.6) : ch.status === 'warn' ? Math.round(ch.weight * 0.3) : 0;
+    earnedPts += ch.status === 'pass' ? ch.weight : ch.status === 'warn' ? Math.round(ch.weight * 0.3) : 0;
   }
-  return { auditedAt: new Date().toISOString(), platform, nodeVersion: process.version, score: maxPts ? Math.round((earnedPts / maxPts) * 100) : 50, checks };
+  return { auditedAt: new Date().toISOString(), platform, nodeVersion: process.version, score: maxPts ? Math.round((earnedPts / maxPts) * 100) : null, unchecked: checks.filter(c => c.status === 'info').map(c => c.id), checks };
 }
 
 export async function runDoctorAndDevAudit({ live = false } = {}) {
@@ -112,7 +127,7 @@ export async function runDoctorAndDevAudit({ live = false } = {}) {
     } catch { /* ignore */ }
   }
   return {
-    auditedAt: new Date().toISOString(), nodeVersion: process.version, auditLogPath: path.join(os.homedir(), '.disappear', 'audit.log'), tools, liveGithub,
+    auditedAt: new Date().toISOString(), nodeVersion: process.version, auditLogPath: path.join(os.homedir(), '.disappear-local', 'audit.log'), tools, liveGithub,
     devPlaybooks: [
       { platform: 'GitHub', url: 'https://github.com/settings/security', checks: ['Passkey / Hardware Key 2FA', 'Expiring fine-grained PATs', 'Secret Scanning + Push Protection'] },
       { platform: 'Cloudflare', url: 'https://dash.cloudflare.com/profile/authentication', checks: ['Passkey / Hardware Key 2FA', 'Scoped expiring API Tokens', 'DNSSEC + Email Routing aliases'] },
@@ -126,7 +141,7 @@ export async function auditGoogleWorkspace({ live = false } = {}) {
   const gmailReady = hasBin('gmail'), driveReady = hasBin('gdrive'), calReady = hasBin('gcalendar');
   const res = {
     auditedAt: new Date().toISOString(), liveMode: Boolean(live),
-    hint: live ? null : 'Live scan skipped (offline mode). Run `disappear workspace --live` to query Gmail, Drive & Calendar.',
+    hint: live ? null : 'Live scan skipped (offline mode). Run `node cli/disappear.js workspace --live` to query Gmail, Drive & Calendar.',
     onboarding: {
       gmail: { status: gmailReady ? 'ready' : 'not_connected', requiredScope: 'gmail.readonly (optional)' },
       drive: { status: driveReady ? 'ready' : 'not_connected', requiredScope: 'drive.metadata.readonly (optional)' },
@@ -137,15 +152,32 @@ export async function auditGoogleWorkspace({ live = false } = {}) {
     drive: { connected: driveReady, sensitiveFiles: [], fallbackSearchUrls: [{ label: 'Sensitive Docs (passport / tax / SSN / password)', url: 'https://drive.google.com/drive/search?q=passport%20OR%20password%20OR%20ssn%20OR%20tax%20OR%20recovery' }, { label: 'Shared Externally / Public Links', url: 'https://drive.google.com/drive/search?q=visibility:anyoneWithLink' }] },
     calendar: { connected: calReady, upcomingEvents: [], fallbackUrl: 'https://calendar.google.com/calendar/u/0/r/settings' },
   };
-  if (live) {
-    const tasks = [];
-    if (gmailReady) tasks.push(
-      safeExec('gmail', ['search', 'subject:"was granted access to your Google Account"', '--max', '20', '--json'], 4000).then((r) => { if (r.ok) res.gmail.oauthAlerts = parseList(r.out).slice(0, 20).map(projectGmail); }),
-      safeExec('gmail', ['search', '"data breach" OR "security incident"', '--max', '20', '--json'], 4000).then((r) => { if (r.ok) res.gmail.signupNotices = parseList(r.out).slice(0, 20).map(projectGmail); }),
-    );
-    if (driveReady) tasks.push(safeExec('gdrive', ['search', 'passport OR password OR recovery OR .env', '--max', '20', '--json'], 4000).then((r) => { if (r.ok) res.drive.sensitiveFiles = parseList(r.out).slice(0, 20).map(projectDrive); }));
-    if (calReady) tasks.push(safeExec('gcalendar', ['list', '--max', '20', '--json'], 4000).then((r) => { if (r.ok) res.calendar.upcomingEvents = parseList(r.out).slice(0, 20).map(projectCalendar); }));
-    await Promise.all(tasks);
+  const checks = [
+    ['gmail', 'gmail', 'oauthAlerts', 'messages', ['search', 'subject:"was granted access to your Google Account"'], projectGmail],
+    ['gmail', 'gmail', 'signupNotices', 'messages', ['search', '"data breach" OR "security incident"'], projectGmail],
+    ['drive', 'gdrive', 'sensitiveFiles', 'files', ['search', 'passport OR password OR recovery OR .env'], projectDrive],
+    ['calendar', 'gcalendar', 'upcomingEvents', 'events', ['list'], projectCalendar],
+  ];
+  await Promise.all(checks.map(async ([name, bin, key, field, args, project]) => {
+    const detected = res.onboarding[name].status === 'ready';
+    const section = res[name];
+    section.detected = detected;
+    section.queries ||= {};
+    section[key] = null;
+    section.queries[key] = detected ? 'not_queried' : 'missing';
+    if (!detected || !live) return;
+    const result = await safeExec(bin, [...args, '--max', '20', '--json'], 4000);
+    const rows = result.ok ? parseList(result.out, field) : null;
+    section.queries[key] = rows === null ? 'failed' : 'queried';
+    if (rows) section[key] = rows.slice(0, 20).map(project);
+  }));
+  for (const name of ['gmail', 'drive', 'calendar']) {
+    const section = res[name];
+    const results = Object.values(section.queries);
+    const succeeded = results.filter(v => v === 'queried').length;
+    section.connected = succeeded > 0;
+    section.status = succeeded === results.length ? 'queried' : succeeded ? 'partial' : results[0];
+    section.limitPerQuery = 20;
   }
   return res;
 }

@@ -1,287 +1,117 @@
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { buildActionPlan } from './executor.js';
-import { enrichServiceInfo } from './directory.js';
-import { findPlaybook } from './playbooks.js';
-import { sanitizeExternalUrl, stripAnsi } from '../shared/csv.js';
+import { resolveAction } from './actions.js';
+import { readPrivate, writePrivate } from '../shared/privateFiles.js';
 
 export const VALID_STATUSES = new Set([
-  'pending',
-  'prefilled',
-  'awaiting_approval',
-  'submitted',
-  'blocked_captcha',
-  'blocked_auth',
-  'skipped',
-  'done',
+  'pending', 'prefilled', 'awaiting_approval', 'submitted', 'blocked_captcha', 'blocked_auth', 'skipped', 'done',
 ]);
-
-const TERMINAL_STATUSES = new Set(['submitted', 'skipped', 'done']);
-const PAUSE_CONDITIONS = ['captcha', '2fa', 'passkey', 'login_wall', 'unexpected_delta'];
+const TERMINAL = new Set(['submitted', 'skipped', 'done']);
+const TTL = 60 * 86400_000;
+const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
 export function defaultStatePath() {
-  return path.join(os.homedir(), '.disappear', 'state.json');
+  return path.join(os.homedir(), '.disappear-local', 'state.json');
 }
 
-function buildEmailDraft({ serviceName, email, to, framework = 'combined' }) {
-  if (!to) return null;
-  const userEmail = email || '<YOUR_EMAIL>';
-  const cit = framework === 'gdpr'
-    ? 'GDPR Article 17(1) (with downstream notification under Article 19) within the statutory 1-month period (Article 12(3))'
-    : framework === 'ccpa'
-      ? 'CCPA/CPRA §1798.105 (including service-provider propagation under §1798.105(c)) within the statutory 45-day period (§1798.130)'
-      : 'GDPR Article 17(1)/19 (1-month statutory period, Art. 12(3)) and CCPA/CPRA §1798.105 (45-day statutory period, §1798.130)';
-  const subject = `Formal Data Deletion Request — ${userEmail}`;
-  const body = `To the Privacy Team at ${serviceName},\n\nPursuant to ${cit}, please permanently delete all personal data associated with ${userEmail} and confirm in writing.\n\nThank you,\n${userEmail}`;
-  const gmailComposeUrl = `https://mail.google.com/mail/?${new URLSearchParams({ view: 'cm', fs: '1', to, su: subject, body }).toString()}`;
-  return { to, subject, body, gmailComposeUrl };
-}
-
-function classifyRecipe(act, { url, privacyEmail }) {
-  if (act.category === 'fix_ssh_perms') return 'local_fix';
-  if (act.category === 'revoke_oauth' || /myaccount\.google\.com\/connections/i.test(url)) return 'google_oauth_revoke';
-  if (act.category === 'upgrade_passkey' || act.category === 'rotate_password' || act.category === 'rotate_key') return 'passkey_or_password';
-  if (/privacyportal\.onetrust\.com\/webform\//i.test(url)) return 'onetrust_dsar';
-  if (privacyEmail && (act.category === 'delete_account' || act.category === 'manual_review')) return 'gmail_draft_and_send';
-  return 'web_portal_dsar';
-}
-
-function buildStepsForRecipe(recipeType, { target, url, privacyEmail, email, fullName }) {
-  const safeEmail = email || '<user_email>';
-  const safeName = fullName || '<user_full_name>';
-  switch (recipeType) {
-    case 'onetrust_dsar':
-      return {
-        prepSteps: [
-          `Open ${url} in the user's browser.`,
-          'Select request type "Delete my data" / "Erasure" / "Account Deletion".',
-          `Fill email (${safeEmail}) and name (${safeName}) fields if requested.`,
-          'STOP BEFORE SUBMIT — capture a summary or screenshot of the filled form.',
-        ],
-        approvalPrompt: `Ready to submit ${target} OneTrust deletion request for ${safeEmail}. Approve submit?`,
-        postApprovalSteps: [
-          'Click the final Submit button.',
-          'Wait for confirmation message or ticket ID (pause immediately if CAPTCHA appears).',
-          `Run \`disappear mark ${target} submitted\` (using the action id) to start the 30-day statutory tracker.`,
-        ],
-      };
-    case 'gmail_draft_and_send':
-      return {
-        prepSteps: [
-          `Create a reversible Gmail draft to ${privacyEmail} using the attached emailDraft (or open gmailComposeUrl).`,
-          'Do NOT send the email yet — keep it in Drafts for batch human approval.',
-        ],
-        approvalPrompt: `Draft ready to send to ${privacyEmail} requesting GDPR/CCPA deletion for ${target}. Approve send?`,
-        postApprovalSteps: [
-          `Send the approved draft to ${privacyEmail}.`,
-          'Record the action as submitted to start the 30-day statutory follow-up clock.',
-        ],
-      };
-    case 'google_oauth_revoke':
-      return {
-        prepSteps: [
-          `Open ${url || 'https://myaccount.google.com/connections?filters=3,4'} in the user's already-signed-in Chrome session.`,
-          `Locate "${target}" in the third-party apps list and open its details page.`,
-          `Click "Delete all connections you have with ${target}" to open the confirmation modal.`,
-          'STOP BEFORE FINAL CONFIRM.',
-        ],
-        approvalPrompt: `Ready to permanently revoke Google OAuth access for "${target}". Approve confirm?`,
-        postApprovalSteps: [
-          'Click the final Confirm button in the Google Connections modal.',
-          'Verify the app disappears from the connected apps list and mark action done.',
-        ],
-      };
-    case 'passkey_or_password':
-      return {
-        prepSteps: [
-          `Open ${url} in the user's signed-in Chrome session.`,
-          `Navigate to the Security / Passkeys / Password section on ${target}.`,
-          'STOP BEFORE CREDENTIAL CEREMONY (never ask for or inspect raw passwords).',
-        ],
-        approvalPrompt: `Security page open for ${target}. Complete Touch ID / Face ID Passkey or password manager rotation?`,
-        postApprovalSteps: [
-          'Wait for human to complete Passkey / 2FA / password manager update.',
-          'Mark action done once confirmed.',
-        ],
-      };
-    case 'local_fix':
-      return {
-        prepSteps: ['Verify ~/.ssh directory exists and is not a symlink (read-only check).'],
-        approvalPrompt: `Approve tightening ~/.ssh permissions to 0700?`,
-        postApprovalSteps: ['Run `disappear act --plan <plan.json>` or apply chmod 0700 ~/.ssh after approval, then mark done.'],
-      };
-    default:
-      return {
-        prepSteps: [
-          `Open ${url} in the user's browser.`,
-          `Navigate to the account deletion or privacy opt-out form for ${target}.`,
-          `Pre-fill non-sensitive contact details (${safeEmail}) if applicable.`,
-          'STOP BEFORE SUBMIT.',
-        ],
-        approvalPrompt: `Ready to submit deletion/opt-out request on ${target}. Approve submit?`,
-        postApprovalSteps: [
-          'Click the final Submit / Delete / Confirm button.',
-          'Mark action submitted (or done) once confirmation is visible.',
-        ],
-      };
-  }
-}
-
+// This is a preview, not an execution channel. Never emit instructions to act as the user.
 export function compileRunbook(plan, { email = '', fullName = '', framework = 'combined' } = {}) {
-  const validated = buildActionPlan({ actions: plan?.actions || [] });
-  const steps = validated.actions.map((act) => {
-    const pb = findPlaybook(act.target);
-    const dir = enrichServiceInfo(act.target, pb?.domain || '');
-    const url = sanitizeExternalUrl(act.url || pb?.deleteUrl || dir.deleteUrl || '');
-    const privacyEmail = pb ? (pb.verifiedPrivacyEmail || '') : (dir.privacyEmail || '');
-    const recipeType = classifyRecipe(act, { url, privacyEmail });
-    const recipe = buildStepsForRecipe(recipeType, { target: act.target, url, privacyEmail, email, fullName });
-    const emailDraft = recipeType === 'gmail_draft_and_send' || (privacyEmail && act.category === 'delete_account')
-      ? buildEmailDraft({ serviceName: act.target, email, to: privacyEmail, framework })
-      : null;
-
+  const validated = buildActionPlan({ actions: plan.actions });
+  const steps = validated.actions.map(act => {
+    const { recipe, recipient } = resolveAction(act);
     return {
-      id: act.id,
-      rank: act.rank,
-      tier: act.tier,
-      category: act.category,
-      target: act.target,
-      exactAction: act.exactAction,
-      irreversible: act.irreversible,
-      recipeType,
-      url,
-      privacyEmail,
-      stopBeforeSubmit: true,
-      requiresHumanApproval: true,
-      pauseOn: PAUSE_CONDITIONS,
+      id: act.id, rank: act.rank, tier: act.tier, category: act.category,
+      target: act.target, irreversible: act.irreversible, exactAction: act.exactAction,
+      recipeType: recipe, url: act.url, reviewOnly: act.reviewOnly,
+      requiresHumanApproval: true, stopBeforeSubmit: true, canExecute: false,
+      prepSteps: ['Show this local preview to the user. Leave external tools closed.'],
+      approvalPrompt: act.reviewOnly ? 'Manual review only' : 'For the account holder to review in person: ' + act.exactAction,
+      postApprovalSteps: [],
+      emailDraft: recipe === 'local_draft' ? { to: recipient, requiresRecipientVerification: true } : null,
       statutoryDeadlineDays: framework === 'ccpa' ? 45 : 30,
-      prepSteps: recipe.prepSteps,
-      approvalPrompt: recipe.approvalPrompt,
-      postApprovalSteps: recipe.postApprovalSteps,
-      emailDraft,
     };
   });
-
   return {
-    schemaVersion: '1.0.0',
-    mode: 'two_phase_agentic_hitl',
-    generatedAt: new Date().toISOString(),
-    browserStrategy: 'attach_existing_user_browser_first',
-    safetyPolicy: {
-      phaseAPrep: 'hands_free_zero_mutations',
-      phaseBExecution: 'human_approval_required_before_every_submit_send_or_revoke',
-      neverBypass: ['captcha', '2fa', 'passkey', 'login_wall'],
-    },
-    totalSteps: steps.length,
-    steps,
+    schemaVersion: '2.0.0', mode: 'local_preview', generatedAt: new Date().toISOString(),
+    planKey: digest([plan.createdAt || null, steps, email, fullName, framework]),
+    totalSteps: steps.length, steps,
   };
 }
 
-function assertNotSymlink(filePath) {
-  if (fs.existsSync(filePath) && fs.lstatSync(filePath).isSymbolicLink()) {
-    throw new Error(`Refusing to read/write symlink: ${filePath}`);
-  }
-}
-
-export function loadState(statePath = defaultStatePath()) {
-  const resolved = path.resolve(statePath);
-  if (!fs.existsSync(resolved)) {
-    return { schemaVersion: '1.0.0', updatedAt: new Date().toISOString(), items: [] };
-  }
-  assertNotSymlink(resolved);
-  const parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+// Persist only queue metadata. No URL, email, name, free text, or executable instructions.
+function project(item) {
+  if (!/^[a-zA-Z0-9_.-]{1,200}$/.test(item.id) || !VALID_STATUSES.has(item.status) ||
+      !Number.isSafeInteger(item.rank) || ![2, 3].includes(item.tier)) throw new Error('Invalid queue metadata');
   return {
-    schemaVersion: parsed.schemaVersion || '1.0.0',
-    updatedAt: parsed.updatedAt || new Date().toISOString(),
-    items: Array.isArray(parsed.items) ? parsed.items : [],
+    id: item.id, rank: item.rank, tier: item.tier, status: item.status,
+    updatedAt: item.updatedAt, followUpBy: item.followUpBy || null,
+    statutoryDeadlineDays: item.statutoryDeadlineDays === 45 ? 45 : 30,
   };
 }
 
-export function saveState(statePath = defaultStatePath(), state) {
-  const resolved = path.resolve(statePath);
-  const dir = path.dirname(resolved);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  assertNotSymlink(dir);
-  assertNotSymlink(resolved);
-  const payload = { ...state, schemaVersion: '1.0.0', updatedAt: new Date().toISOString() };
-  fs.writeFileSync(resolved, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  return resolved;
+export function loadState(file = defaultStatePath()) {
+  const raw = readPrivate(file);
+  if (raw === null) return { items: [], missing: true };
+  let state;
+  try { state = JSON.parse(raw); } catch { throw new Error('Invalid state file'); }
+  if (state.schemaVersion !== '2.0.0') {
+    throw new Error('Legacy state cannot authorize work. Archive it and compile with a fresh --state path.');
+  }
+  if (!Array.isArray(state.items) || !Number.isFinite(state.expiresAt)) throw new Error('Invalid queue');
+  if (state.expired === true) return { items: [], expired: true };
+  if (state.expiresAt <= Date.now()) {
+    writePrivate(file, { schemaVersion: '2.0.0', expiresAt: 0, expired: true, items: [] });
+    return { items: [], expired: true };
+  }
+  return { planKey: state.planKey, expiresAt: state.expiresAt, items: state.items.map(project) };
+}
+
+function saveState(file, planKey, items) {
+  return writePrivate(file, { schemaVersion: '2.0.0', planKey, expiresAt: Date.now() + TTL, items: items.map(project) });
 }
 
 export function summarizeState(items = []) {
-  const counts = { total: items.length, pending: 0, prefilled: 0, awaitingApproval: 0, submitted: 0, blocked: 0, skipped: 0, done: 0 };
-  for (const it of items) {
-    if (it.status === 'pending') counts.pending += 1;
-    else if (it.status === 'prefilled') counts.prefilled += 1;
-    else if (it.status === 'awaiting_approval') counts.awaitingApproval += 1;
-    else if (it.status === 'submitted') counts.submitted += 1;
-    else if (it.status === 'blocked_captcha' || it.status === 'blocked_auth') counts.blocked += 1;
-    else if (it.status === 'skipped') counts.skipped += 1;
-    else if (it.status === 'done') counts.done += 1;
+  const totals = { total: items.length, pending: 0, prefilled: 0, awaitingApproval: 0, submitted: 0, blocked: 0, skipped: 0, done: 0 };
+  for (const { status } of items) {
+    if (status.startsWith('blocked_')) totals.blocked++;
+    else if (status === 'awaiting_approval') totals.awaitingApproval++;
+    else totals[status]++;
   }
-  return counts;
+  return totals;
 }
 
-export function syncRunbookToState(runbook, statePath = defaultStatePath()) {
-  const current = loadState(statePath);
-  const byId = new Map(current.items.map((it) => [it.id, it]));
-  const merged = (runbook.steps || []).map((step) => {
-    const prev = byId.get(step.id);
-    if (prev) {
-      return { ...step, status: prev.status, note: prev.note || '', followUpBy: prev.followUpBy || null, updatedAt: prev.updatedAt || new Date().toISOString() };
-    }
-    return { ...step, status: 'pending', note: '', followUpBy: null, updatedAt: new Date().toISOString() };
-  });
-  // Preserve any existing items not in this new runbook
-  for (const prev of current.items) {
-    if (!merged.some((m) => m.id === prev.id)) merged.push(prev);
-  }
-  const savedPath = saveState(statePath, { items: merged });
-  return { statePath: savedPath, summary: summarizeState(merged), items: merged };
+export function syncRunbookToState(runbook, file = defaultStatePath()) {
+  const previous = loadState(file);
+  const prior = new Map(previous.planKey === runbook.planKey ? previous.items.map(it => [it.id, it]) : []);
+  const items = runbook.steps.map(step => project({
+    status: 'pending', updatedAt: new Date().toISOString(), ...prior.get(step.id), ...step,
+  }));
+  const statePath = saveState(file, runbook.planKey, items);
+  return { statePath, summary: summarizeState(items), items };
 }
 
-export function getNextAction(statePath = defaultStatePath()) {
-  const state = loadState(statePath);
+export function getNextAction(file = defaultStatePath()) {
+  const state = loadState(file);
   const summary = summarizeState(state.items);
-  // Prioritize items already prefilled & awaiting approval, then pending/prefilled
-  const next =
-    state.items.find((it) => it.status === 'awaiting_approval') ||
-    state.items.find((it) => it.status === 'prefilled') ||
-    state.items.find((it) => it.status === 'pending') ||
-    null;
-  const remaining = state.items.filter((it) => !TERMINAL_STATUSES.has(it.status) && it.status !== 'blocked_captcha' && it.status !== 'blocked_auth').length;
+  const item = ['pending', 'prefilled', 'awaiting_approval'].map(status => state.items.find(it => it.status === status)).find(Boolean);
+  const remaining = state.items.filter(it => !TERMINAL.has(it.status)).length;
   return {
-    statePath: path.resolve(statePath),
-    done: !next,
-    remaining,
-    summary,
-    next,
+    statePath: path.resolve(file), done: remaining === 0 && !state.expired && !state.missing, expired: !!state.expired, missing: !!state.missing,
+    remaining, summary, next: item ? { ...item, canExecute: false, requiresHumanApproval: true } : null,
   };
 }
 
-export function markActionStatus(statePath = defaultStatePath(), id, status, { note = '' } = {}) {
-  const cleanId = stripAnsi(String(id || '')).trim();
-  const cleanStatus = String(status || '').trim().toLowerCase();
-  if (!VALID_STATUSES.has(cleanStatus)) {
-    throw new Error(`Invalid status "${status}". Allowed: ${Array.from(VALID_STATUSES).join(', ')}`);
-  }
-  const state = loadState(statePath);
-  const item = state.items.find((it) => it.id === cleanId);
-  if (!item) {
-    throw new Error(`Action id "${cleanId}" not found in ${path.resolve(statePath)}`);
-  }
-  item.status = cleanStatus;
-  if (note) item.note = stripAnsi(String(note)).slice(0, 300);
+// Self-reported tracking is never consumed by the executor as authorization.
+export function markActionStatus(file = defaultStatePath(), id, status) {
+  if (!VALID_STATUSES.has(status)) throw new Error('Invalid tracking status');
+  const state = loadState(file);
+  const item = state.items.find(it => it.id === id);
+  if (!item) throw new Error('Action is not part of this active plan');
+  item.status = status;
   item.updatedAt = new Date().toISOString();
-  if (cleanStatus === 'submitted') {
-    const days = Number(item.statutoryDeadlineDays) || 30;
-    item.followUpBy = new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
-  }
-  const savedPath = saveState(statePath, state);
-  return {
-    statePath: savedPath,
-    updated: item,
-    summary: summarizeState(state.items),
-  };
+  if (status === 'submitted') item.followUpBy ||= new Date(Date.now() + item.statutoryDeadlineDays * 86400_000).toISOString().slice(0, 10);
+  else if (status !== 'done') item.followUpBy = null;
+  return { statePath: saveState(file, state.planKey, state.items), updated: item, summary: summarizeState(state.items), selfReported: true };
 }

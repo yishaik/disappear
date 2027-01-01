@@ -5,3 +5,8 @@ node_modules/
 dist/
 coverage/
 *.log
+.disappear/
+plan.json
+state.json
+*.csv
+.disappear-local/

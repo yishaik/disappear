@@ -17,6 +17,11 @@ import { buildActionPlan, executeActionPlan } from '../backend/executor.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'cli', 'disappear.js');
 
+// Never stage plans or audit records in the developer's real home directory.
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'disappear-test-home-'));
+process.env.HOME = process.env.USERPROFILE = testHome;
+test.after(() => fs.rmSync(testHome, { recursive: true, force: true }));
+
 function runCli(args, { cwd = ROOT, env = process.env } = {}) {
   return execFileSync(process.execPath, [CLI, ...args], { cwd, env, encoding: 'utf8' });
 }
@@ -236,12 +241,14 @@ test('CUJ 8 — Guiding Users to Rotate Passwords: triage-csv -> plan -> autopil
     // 1. Minimum-Cut Risk Graph
     const triage = JSON.parse(runCli(['triage-csv', tmpCsv, '--json']));
     assert.ok(triage.summary.fixTodayCount >= 2);
-    assert.ok(triage.summary.minimumCutRiskReducedPct >= 80);
+    assert.ok(triage.summary.queueWeightPct >= 80);
 
     // 2. Plan generation from CSV
     const plan = JSON.parse(runCli(['plan', '--csv', tmpCsv, '--out', planFile, '--json']));
     assert.ok(plan.totalActions >= 2);
-    assert.ok(plan.actions.every((a) => a.approved === false && a.url.startsWith('https://')));
+    assert.ok(plan.actions.every(a => !a.approved && (a.reviewOnly ? !a.url : a.url.startsWith('https://'))));
+    assert.ok(plan.actions.some(a => a.target === 'github.com' && a.url === 'https://github.com/settings/security'));
+    assert.ok(plan.actions.some(a => a.target === 'oldblog.example' && a.reviewOnly));
 
     // 3. Autopilot browser queue (human-in-the-loop, autoSubmit=false)
     const ap = JSON.parse(runCli(['autopilot', '--csv', tmpCsv, '--dry-run', '--json']));
@@ -268,7 +275,9 @@ test('CUJ 9 — GDPR/CCPA Deletion, Data Brokers, Web Mentions & Safe Action Pla
   assert.equal(draft.to, 'privacy@whitepages.com');
   assert.match(draft.body, /GDPR Article 17/);
   assert.match(draft.body, /CCPA\/CPRA/);
-  assert.match(draft.gmailComposeUrl, /^https:\/\/mail\.google\.com\/mail\//);
+  assert.equal(draft.gmailComposeUrl, '');
+  const compose = JSON.parse(runCli(['draft', '--service', 'Whitepages', '--email', 'u@example.com', '--compose-link', '--json']));
+  assert.match(compose.gmailComposeUrl, /^https:\/\/mail\.google\.com\/mail\//);
 
   // Web mentions + Dark Web Neutralization Kit
   const mentions = JSON.parse(runCli(['mentions', '--name', 'Jane Doe', '--email', 'jane@example.com', '--city', 'Austin', '--json']));
@@ -374,6 +383,7 @@ test('Principal Privacy Regressions: opaque cluster IDs (no SHA-256 prefix), Wor
   // 3. Google Workspace live projection strips snippets, bodies, attendees & locations
   const mockBin = fs.mkdtempSync(path.join(os.tmpdir(), 'disappear-priv-ws-'));
   try {
+    makeShimBin(mockBin, 'gdrive', "echo '[]'");
     makeShimBin(mockBin, 'gmail', `echo '[{"id":"m1","subject":"OAuth Alert","snippet":"OTP 998877 SECRET_BODY"}]'`);
     makeShimBin(mockBin, 'gcalendar', `echo '[{"id":"e1","summary":"Doctor","visibility":"private","attendees":["secret@corp.com"],"location":"123 Home St"}]'`);
     const wsOut = runCli(['workspace', '--live', '--json'], { env: { ...process.env, PATH: `${mockBin}${path.delimiter}${process.env.PATH}` } });
@@ -400,7 +410,8 @@ test('Principal SWE & DevRel Regressions: --version, unknown cmd exit 1, --flag=
   // 1. --version --json
   const ver = JSON.parse(runCli(['--version', '--json']));
   assert.equal(ver.name, 'disappear-cli');
-  assert.match(ver.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(ver.version, JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version);
+  assert.match(ver.version, /^\d+\.\d+\.\d+-local\.\d+$/);
 
   // 2. Unknown command exits 1 with structured JSON error
   let unknownFailed = false;
@@ -511,7 +522,7 @@ test('CUJ 11 — Guided Onboarding (`disappear onboard`): multi-select sources -
   assert.ok(savedPlan.actions.every((a) => a.approved === false));
 });
 
-test('CUJ 12 — 2-Phase Agentic HITL Runbook & Stateful Loop (`runbook` -> `next` -> `mark`) + Symlink Refusal', () => {
+test('CUJ 12 — Local-only Runbook & Stateful Loop (`runbook` -> `next` -> `mark`) + Symlink Refusal', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'disappear-runbook-'));
   const planFile = path.join(tmpDir, 'plan.json');
   const stateFile = path.join(tmpDir, 'state.json');
@@ -525,13 +536,14 @@ test('CUJ 12 — 2-Phase Agentic HITL Runbook & Stateful Loop (`runbook` -> `nex
     }, null, 2), 'utf8');
 
     const rb = JSON.parse(runCli(['runbook', '--plan', planFile, '--email', 'jane@example.com', '--name', 'Jane Doe', '--state', stateFile, '--json']));
-    assert.equal(rb.mode, 'two_phase_agentic_hitl');
+    assert.equal(rb.mode, 'local_preview');
     assert.equal(rb.totalSteps, 3);
+    assert.ok(rb.steps.every(s => !s.canExecute && !s.postApprovalSteps.length));
     assert.equal(rb.steps[0].recipeType, 'onetrust_dsar');
     assert.match(rb.steps[0].url, /^https:\/\/privacyportal\.onetrust\.com\/webform\//);
     assert.equal(rb.steps[0].stopBeforeSubmit, true);
     assert.equal(rb.steps[0].requiresHumanApproval, true);
-    assert.equal(rb.steps[1].recipeType, 'gmail_draft_and_send');
+    assert.equal(rb.steps[1].recipeType, 'local_draft');
     assert.equal(rb.steps[1].emailDraft?.to, 'privacy@whitepages.com');
     assert.equal(rb.steps[2].recipeType, 'google_oauth_revoke');
 
@@ -540,7 +552,7 @@ test('CUJ 12 — 2-Phase Agentic HITL Runbook & Stateful Loop (`runbook` -> `nex
     assert.equal(n1.done, false);
     assert.equal(n1.next.id, 'breach_bonobos');
 
-    const m1 = JSON.parse(runCli(['mark', 'breach_bonobos', 'awaiting_approval', '--note', 'Form prefilled', '--state', stateFile, '--json']));
+    const m1 = JSON.parse(runCli(['mark', 'breach_bonobos', 'awaiting_approval', '--state', stateFile, '--json']));
     assert.equal(m1.updated.status, 'awaiting_approval');
     assert.equal(m1.summary.awaitingApproval, 1);
 

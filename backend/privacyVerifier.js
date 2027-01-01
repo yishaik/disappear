@@ -59,7 +59,9 @@ async function safeFetchHttps(startUrl, timeoutMs) {
         const loc = res.headers.get('location');
         res.body?.cancel().catch(() => {});
         if (!loc) return null;
-        current = sanitizeExternalUrl(new URL(loc, current).toString());
+        const next = new URL(loc, current);
+        if (next.origin !== u.origin) return null;
+        current = sanitizeExternalUrl(next.toString());
         continue;
       }
       if (!res.ok) { res.body?.cancel().catch(() => {}); return null; }
@@ -74,7 +76,7 @@ async function safeFetchHttps(startUrl, timeoutMs) {
 const scoreEmail = (e) => (/^(privacy|dpo|dataprotection|gdpr|ccpa)@/.test(e) ? 0 : /^(legal|security|compliance)@/.test(e) ? 1 : /^(support|help|contact)@/.test(e) ? 2 : 3);
 
 /**
- * Verifies privacy contact email for a public domain via MX + bounded SSRF-safe HTTPS privacy page scan.
+ * Suggests a candidate privacy contact for a public domain via MX + bounded HTTPS privacy page lookup.
  * Never fabricates `privacy@<domain>` and rejects cross-domain regulator/vendor emails.
  */
 export async function verifyPrivacyContact(rawDomain, { timeoutMs = 4500 } = {}) {
@@ -96,7 +98,7 @@ export async function verifyPrivacyContact(rawDomain, { timeoutMs = 4500 } = {})
         .filter((e) => extractRegistrableDomain(e.split('@')[1]) === targetRegDomain)
     )).sort((a, b) => scoreEmail(a) - scoreEmail(b));
     if (found.length) {
-      return { domain, hasMx: true, verifiedEmail: found[0], candidates: found.slice(0, 5), sourceUrl: page.url, channel: 'email_and_portal' };
+      return { domain, hasMx: true, candidate: found[0], verifiedEmail: '', candidates: found.slice(0, 5), sourceUrl: page.url, channel: 'manual_review' };
     }
   }
   return { domain, hasMx, verifiedEmail: '', candidates: [], sourceUrl: '', channel: 'portal_only' };

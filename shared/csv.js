@@ -95,9 +95,38 @@ export function parseRfc4180Csv(rawText) {
       row = []; field = '';
     } else field += ch;
   }
+  if (inQuotes) throw new Error('Unterminated CSV field');
   if (field.length || row.length) {
     row.push(field);
     if (row.some((c) => c.length > 0)) rows.push(row);
   }
   return rows;
+}
+
+// Share the schema between both commands. Titles, usernames, notes and URL paths
+// may contain identifiers and never serve as labels for agent output.
+export function passwordRows(text) {
+  const [head, ...rows] = parseRfc4180Csv(text);
+  if (!head || !rows.length) throw new Error('Expected an export header and at least one login');
+  const names = head.map(h => h.trim().toLowerCase().replace(/[ -]+/g, '_'));
+  const columns = choices => names.flatMap((name, i) => choices.includes(name) ? [i] : []);
+  const password = columns(['password', 'login_password']);
+  const url = columns(['url', 'website', 'origin', 'login_uri', 'login_url', 'uri', 'hostname']);
+  if (password.length !== 1 || url.length > 1) throw new Error('Missing or ambiguous password export columns');
+  const result = [];
+  for (const row of rows) {
+    if (row.length !== names.length) throw new Error('Password export row does not match the header');
+    if (!row[password[0]]) continue;
+    const raw = row[url[0]]?.trim() || '';
+    let hostname = '';
+    try {
+      const parsed = new URL(raw.includes('://') ? raw : 'https://' + raw);
+      if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+        hostname = parsed.hostname.replace(/\.$/, '');
+      }
+    } catch { /* retain the password check without a site identifier */ }
+    result.push({ url: hostname, password: row[password[0]] });
+  }
+  if (!result.length) throw new Error('No logins with a password were found');
+  return result;
 }

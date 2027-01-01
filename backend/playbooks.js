@@ -10,7 +10,9 @@ let _cache = null;
 export function loadPlaybooks() {
   if (_cache) return _cache;
   const raw = JSON.parse(fs.readFileSync(PLAYBOOKS_PATH, 'utf8'));
-  const sites = raw.sites || [];
+  const sites = (raw.sites || []).map(site => ({
+    ...site, requiresRecipientVerification: true, contactSource: 'local_playbook', contactReviewedAt: null,
+  }));
   const byDomain = new Map(sites.map((s) => [s.domain.toLowerCase(), s]));
   return (_cache = { schemaVersion: raw.schemaVersion || '1.0.0', license: raw.license || 'MIT', sites, byDomain });
 }

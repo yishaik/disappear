@@ -2,8 +2,8 @@ import fs from 'node:fs';
 
 /** Swiss-Editorial Terminal UI (TUI) for Disappear CLI (respects NO_COLOR & non-TTY). */
 const PKG_VERSION = (() => {
-  try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '2.0.0'; }
-  catch { return '2.0.0'; }
+  try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || 'unknown'; }
+  catch { return 'unknown'; }
 })();
 
 export const supportsColor = () => process.env.NO_COLOR === undefined && process.env.TERM !== 'dumb' && Boolean(process.stdout.isTTY);
@@ -24,15 +24,15 @@ export function badge(level, label) {
   return `\x1b[${code}m ${up} \x1b[0m`;
 }
 
-export function renderCloakBanner({ subtitle = 'HANDS-FREE FOR AI AGENTS · HITL FOR APPROVALS ONLY' } = {}) {
+export function renderCloakBanner({ subtitle = 'LOCAL PREVIEWS · HUMAN REVIEW' } = {}) {
   const rule = style.muted('───────────────────────────────────────────────────────────────');
   return [
-    '', `  ${style.muted('┌')} ${style.bold('DISAPPEAR')} ${style.muted('·')} ${style.dim(`v${PKG_VERSION} · AGENTIC PRIVACY CLI`)}           ${style.muted('+')}`, `  ${rule}`,
-    `       ${style.bold('▄▄▄▄▄')}     ${style.crimsonBold('●')}       ${style.bold('Privacy cloak for AI agents')}`,
-    `     ${style.bold('▄█▀   ▀█▄')}           ${style.dim('operating on behalf of humans.')}`,
+    '', `  ${style.muted('┌')} ${style.bold('DISAPPEAR')} ${style.muted('·')} ${style.dim(`v${PKG_VERSION} · PRIVACY CLI · LOCAL FORK`)}           ${style.muted('+')}`, `  ${rule}`,
+    `       ${style.bold('▄▄▄▄▄')}     ${style.crimsonBold('●')}       ${style.bold('Review your footprint')}`,
+    `     ${style.bold('▄█▀   ▀█▄')}           ${style.dim('and choose what to change.')}`,
     `     ${style.bold('██     ██')}`,
     `    ${style.bold('▄█▀     ▀█▄')}          ${style.muted(subtitle)}`,
-    `   ${style.bold('▄██   ▄   ██▄')}         ${style.pine('● 100% Local')}  ${style.muted('·')}  ${style.dim('0 Dependencies')}  ${style.muted('·')}  ${style.dim('Human-Gated')}`,
+    `   ${style.bold('▄██   ▄   ██▄')}         ${style.pine('● Offline by default')}  ${style.muted('·')}  ${style.dim('0 Dependencies')}  ${style.muted('·')}  ${style.dim('Human-Gated')}`,
     `  ${style.bold('████  ███  ████')}`, `     ${style.pineBold('━━━━━━━━━━━')}`, `       ${style.pine('━━━━━━━')}`, `         ${style.dim('━━━')}`, `  ${rule}`, '',
   ].join('\n');
 }
@@ -40,6 +40,7 @@ export function renderCloakBanner({ subtitle = 'HANDS-FREE FOR AI AGENTS · HITL
 export const renderCard = (title, lines = []) => [`  ${style.bold(title)}`, `  ${style.muted('───────────────────────────────────────────────────────────────')}`, ...lines.map((l) => `  ${l}`), ''].join('\n');
 
 export function renderRiskBar(pct) {
+  if (pct == null) return 'No checks scored';
   const n = Math.max(0, Math.min(100, Math.round(pct))), f = Math.round(n / 5);
   const bar = '█'.repeat(f) + '░'.repeat(20 - f);
   return `${(n >= 80 ? style.pineBold : n >= 50 ? style.ochreBold : style.crimsonBold)(bar)} ${style.bold(`${n}%`)}`;

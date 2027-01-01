@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-/** Disappear v2.0.1 — Privacy CLI Built for AI Agents, Operated by Humans (0 deps, lazy imports). */
+/** Disappear local fork. No dependencies required for the default CLI. */
 import fs from 'node:fs';
+import { readPrivate, writePrivate } from '../shared/privateFiles.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +10,15 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const rawCmd = args[0] || '';
 const command = rawCmd || 'help';
-const jsonMode = args.includes('--json');
+const summaryOnly = args.includes('--summary-only');
+const jsonMode = args.includes('--json') || summaryOnly;
 const offlineMode = args.includes('--offline');
-const liveMode = args.includes('--live');
+const liveMode = args.includes('--live') && !offlineMode;
 const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 function getVersion() {
-  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '2.0.1'; }
-  catch { return '2.0.1'; }
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || 'unknown'; }
+  catch { return 'unknown'; }
 }
 
 /** Supports both `--name value` and `--name=value`. */
@@ -31,6 +33,21 @@ function flag(name, fb = '') {
 const positional = (idx = 1) => (args[idx] && !args[idx].startsWith('-') ? args[idx] : '');
 
 async function out(data, humanFn) {
+  if (summaryOnly) {
+    if (command === 'triage-csv') data = data.summary;
+    else if (command === 'audit-csv') {
+      const { reusedClusters, compromisedClusters, totalAccounts, uniquePasswords, weakPasswordGroups,
+        checkedUnique, attemptedUnique, failedChecks, skippedUnique } = data;
+      data = { totalAccounts, uniquePasswords, weakPasswordGroups, checkedUnique, attemptedUnique, failedChecks,
+        skippedUnique, reusedGroups: reusedClusters.length, compromisedGroups: compromisedClusters.length };
+    } else if (command === 'workspace') {
+      data = Object.fromEntries(['gmail', 'drive', 'calendar'].map(name => {
+        const section = data[name];
+        const counts = Object.fromEntries(Object.keys(section.queries).map(k => [k, section[k]?.length ?? null]));
+        return [name, { status: section.status, counts }];
+      }));
+    }
+  }
   if (jsonMode) process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
   else await humanFn(data);
 }
@@ -44,7 +61,7 @@ function die(msg, code = 1, errorCode = 'invalid_usage') {
 function readFileSafe(filePath, label = 'file') {
   if (!filePath) die(`Missing ${label} path.`);
   try {
-    const st = fs.statSync(filePath);
+    const st = fs.lstatSync(filePath);
     if (!st.isFile()) die(`Path is not a regular file: ${filePath}`, 1, 'invalid_file');
     return fs.readFileSync(filePath, 'utf8');
   } catch (err) {
@@ -53,31 +70,33 @@ function readFileSafe(filePath, label = 'file') {
 }
 
 function readJsonSafe(filePath, label = 'JSON file') {
-  const raw = readFileSafe(filePath, label);
+  let raw;
+  try { raw = readPrivate(filePath); } catch (err) { die(err.message, 1, 'invalid_file'); }
+  if (raw === null) die('Missing ' + label, 1, 'invalid_file');
   try { return JSON.parse(raw); }
-  catch (err) { die(`Invalid JSON in ${label} (${filePath}): ${err.message}`, 1, 'invalid_json'); }
+  catch (err) { die(`Invalid JSON in ${label}`, 1, 'invalid_json'); }
 }
 
 const MANIFEST = [
-  { command: 'onboard', tier: 'human_gated', args: '[--offline]', summary: 'Guided onboarding: multi-select data sources -> findings -> choose removals & how' },
-  { command: 'start', tier: 'human_gated', args: '[--offline]', summary: 'Alias for `disappear onboard` (interactive Swiss CLI wizard)' },
-  { command: 'doctor', tier: 'read', args: '[--live] [--json]', summary: 'Detect connected local CLIs (<2ms) + optional live GitHub check' },
-  { command: 'workspace', tier: 'read', args: '[--live] [--json]', summary: 'Google Auth onboarding + read-only Gmail, Drive & Calendar privacy audit' },
-  { command: 'audit', tier: 'read', args: '[--live] [--json]', summary: 'Local OS/SSH/git-secret hygiene audit + Shield Score' },
-  { command: 'scan', tier: 'read', args: '<email> [--json]', summary: 'Live breach scan (deduped, combo-lists excluded, zero guessed emails)' },
-  { command: 'triage-csv', tier: 'read', args: '<file.csv> [--json]', summary: 'Minimum-Cut Risk Graph: top ~8 actions cutting 80%+ takeover risk' },
-  { command: 'plan', tier: 'read', args: '[--csv f] [--oauth "A,B"] [--out f]', summary: 'Build grounded Action Plan JSON (all mutations approved=false)' },
-  { command: 'runbook', tier: 'read', args: '[--plan f] [--email e] [--name "N"] [--state f] [--json]', summary: 'Compile 2-phase agentic HITL browser/email runbook & sync state.json' },
-  { command: 'next', tier: 'read', args: '[--state f] [--json]', summary: 'Pop next pending/prefilled runbook action for an autonomous agent loop' },
-  { command: 'mark', tier: 'state', args: '<id> <status> [--note "..."] [--state f] [--json]', summary: 'Record action progress (prefilled/awaiting_approval/submitted/blocked_captcha/done)' },
-  { command: 'act', tier: 'human_gated', args: '--plan <plan.json> [--playwright] [--dry-run]', summary: '3-tier human approval gate (Tier 3 requires exact target name; non-TTY exits 2)' },
-  { command: 'autopilot', tier: 'human_gated', args: '--domains <a,b> [--dry-run]', summary: 'Human-in-the-loop local browser queue (autoSubmit=false; non-TTY exits 2)' },
-  { command: 'playbooks', tier: 'read', args: '[domain] [--json]', summary: 'Query verified Site Playbooks (Passkeys, Deletion, Privacy Email)' },
-  { command: 'mentions', tier: 'read', args: '--name "Name" [--urls "..."]', summary: 'OSINT web mentions, Google De-Index & Dark Web Neutralization Kit' },
-  { command: 'prompt', tier: 'read', args: '[--track master|roles]', summary: 'Print the interactive 2027 Digital Safety 101 AI Agent Master Prompt' },
-  { command: 'brokers', tier: 'read', args: '[--json]', summary: 'List 12 major people-search data brokers with verified portals' },
-  { command: 'draft', tier: 'read', args: '--service <n> --email <e> [--json]', summary: 'Generate GDPR Art. 17 / CCPA §1798.105 deletion letter' },
-  { command: 'audit-csv', tier: 'read', args: '<file.csv> [--offline] [--json]', summary: 'Zero-knowledge local password reuse & breach check' },
+  { command: 'onboard', tier: 'human_gated', args: '[--offline | --live]', summary: 'Interactive review. Live checks require opt-in.' },
+  { command: 'start', tier: 'human_gated', args: '[--offline | --live]', summary: 'Alias for onboard' },
+  { command: 'doctor', tier: 'read', args: '[--live] [--json]', summary: 'Detect local tools. Optionally query GitHub.' },
+  { command: 'workspace', tier: 'read', args: '[--live] [--json | --summary-only]', summary: 'Detect tools. Live mode queries Gmail, Drive and Calendar.' },
+  { command: 'audit', tier: 'read', args: '[--live] [--json]', summary: 'Review local hygiene. Live mode can query GitHub and macOS settings.' },
+  { command: 'scan', tier: 'network', args: '<email> --live [--json]', summary: 'Send the full email address to XposedOrNot' },
+  { command: 'triage-csv', tier: 'read', args: '<file.csv> [--breached a,b] [--json | --summary-only]', summary: 'Rank entries by local priority weights' },
+  { command: 'audit-csv', tier: 'read', args: '<file.csv> [--live | --offline] [--json | --summary-only]', summary: 'Check locally. Live mode sends up to 40 password hash prefixes to HIBP.' },
+  { command: 'plan', tier: 'state', args: '[--csv f] [--oauth "A,B"] [--out f] [--json]', summary: 'Preview or save a plan with every action unapproved' },
+  { command: 'runbook', tier: 'state', args: '[--plan f] [--state f] [--json]', summary: 'Prepare a local preview and sync the active plan tracker' },
+  { command: 'next', tier: 'state', args: '[--state f] [--json]', summary: 'Show queue metadata and purge expired state' },
+  { command: 'mark', tier: 'state', args: '<id> <status> [--state f] [--json]', summary: 'Record self-reported progress. Never grants permission.' },
+  { command: 'act', tier: 'human_gated', args: '--plan f [--playwright] [--dry-run] [--json]', summary: 'Review handoffs or the local SSH directory fix. TTY required for changes.' },
+  { command: 'autopilot', tier: 'human_gated', args: '(--domains a,b | --csv f) [--dry-run]', summary: 'Review password and passkey links one at a time' },
+  { command: 'playbooks', tier: 'read', args: '[domain] [--json]', summary: 'Look up local reference data. Verify before use.' },
+  { command: 'mentions', tier: 'read', args: '--name "Name" [--urls "..."] [--verify --live]', summary: 'Build search links locally. Contact lookup needs both flags.' },
+  { command: 'prompt', tier: 'read', args: '[--track master|roles]', summary: 'Print local preview instructions for assistants' },
+  { command: 'brokers', tier: 'read', args: '[--json]', summary: 'List candidate broker portals from local data' },
+  { command: 'draft', tier: 'read', args: '--service <n> --email <e> [--compose-link] [--json]', summary: 'Prepare local text. Optional Gmail URL includes personal data.' },
 ];
 
 async function cmdVersion() {
@@ -90,7 +109,7 @@ async function cmdHelp(subEntry = null) {
   if (subEntry) {
     return out(subEntry, async (c) => {
       const { style } = await import('./tui.js');
-      console.log(`${style.bold(`disappear ${c.command}`)} ${c.args}\n  Tier: ${c.tier}\n  ${c.summary}`);
+      console.log(`${style.bold(`disappear-local ${c.command}`)} ${c.args}\n  Tier: ${c.tier}\n  ${c.summary}`);
     });
   }
   if (jsonMode) {
@@ -98,24 +117,24 @@ async function cmdHelp(subEntry = null) {
       name: 'disappear',
       package: 'disappear-cli',
       version,
-      positioning: 'Privacy CLI built for AI agents, operated by humans',
-      invariants: ['local-first (opt-in network lookups; --offline enforces zero egress)', '0 dependencies', 'zero raw password leaks', 'non-TTY mutations hard-refuse (exit 2)'],
+      positioning: 'Local privacy review with optional live checks',
+      invariants: ['--offline overrides --live', 'local previews only for agents', 'interactive approval for browser and local actions'],
       commands: MANIFEST,
     }, null, 2)}\n`);
   }
   const { renderCloakBanner, renderCard, style } = await import('./tui.js');
-  console.log(renderCloakBanner() + renderCard('Built for AI Agents · Operated by Humans (--json on every command)', MANIFEST.map((c) => {
-    const plain = `disappear ${c.command} ${c.args}`;
-    const pad = ' '.repeat(Math.max(2, 58 - plain.length));
-    return `${style.bold(`disappear ${c.command}`)} ${c.args}${pad}${c.summary}`;
+  console.log(renderCloakBanner() + renderCard('Local fork · Use --offline to block live checks and browser handoffs', MANIFEST.map((c) => {
+    const plain = `disappear-local ${c.command} ${c.args}`;
+    const pad = ' '.repeat(Math.max(2, 65 - plain.length));
+    return `${style.bold(`disappear-local ${c.command}`)} ${c.args}${pad}${c.summary}`;
   })));
 }
 
 async function cmdDoctor() {
   const { runDoctorAndDevAudit } = await import('../backend/auditors.js');
-  await out(await runDoctorAndDevAudit({ live: liveMode && !offlineMode }), async (r) => {
+  await out(await runDoctorAndDevAudit({ live: liveMode }), async (r) => {
     const { renderCloakBanner, renderCard, badge, style } = await import('./tui.js');
-    console.log(renderCloakBanner({ subtitle: 'LOCAL ENVIRONMENT & CONNECTED CLIs DOCTOR' }) + renderCard('Connected Local Data Sources', [
+    console.log(renderCloakBanner({ subtitle: 'LOCAL TOOL DETECTION' }) + renderCard('Detected Local Tools', [
       ...r.tools.map((t) => `${badge(t.status === 'ready' ? 'pass' : 'info', t.status)}  ${style.bold(t.name)}`),
       ...(r.liveGithub ? ['', `${badge('pass', 'GitHub Live')}  @${r.liveGithub.login} · 2FA=${r.liveGithub.twoFactorEnabled} · ${r.liveGithub.publicRepos} public / ${r.liveGithub.privateRepos} private · ${r.liveGithub.sshKeyCount} SSH keys`] : []),
     ]));
@@ -124,13 +143,15 @@ async function cmdDoctor() {
 
 async function cmdWorkspace() {
   const { auditGoogleWorkspace } = await import('../backend/auditors.js');
-  await out(await auditGoogleWorkspace({ live: liveMode && !offlineMode }), async (r) => {
+  await out(await auditGoogleWorkspace({ live: liveMode }), async (r) => {
     const { renderCloakBanner, renderCard, badge, style } = await import('./tui.js');
     const summaryLines = r.liveMode
-      ? [`OAuth Alerts: ${r.gmail.oauthAlerts.length} · Breach/Signup Notices: ${r.gmail.signupNotices.length}`, `Sensitive Drive Files: ${r.drive.sensitiveFiles.length} · Calendar Events: ${r.calendar.upcomingEvents.length}`]
-      : [style.ochre('Live scan skipped (offline default). Run `disappear workspace --live` to query Gmail, Drive & Calendar.')];
-    console.log(renderCloakBanner({ subtitle: 'GOOGLE WORKSPACE ONBOARDING · GMAIL, DRIVE & CALENDAR' }) + renderCard('Google Auth Status (100% Optional · Zero-Blocker Fallbacks)', [
-      ...['gmail', 'drive', 'calendar'].map((k) => `${badge(r.onboarding[k].status === 'ready' ? 'pass' : 'info', r.onboarding[k].status)}  ${style.bold(k)} — ${r.onboarding[k].requiredScope}`),
+      ? ['Gmail: ' + r.gmail.status + ' · OAuth alerts: ' + (r.gmail.oauthAlerts?.length ?? 'unknown'),
+         'Drive: ' + r.drive.status + ' · Matches: ' + (r.drive.sensitiveFiles?.length ?? 'unknown'),
+         'Calendar: ' + r.calendar.status + ' · Events: ' + (r.calendar.upcomingEvents?.length ?? 'unknown')]
+      : [style.ochre('Live scan skipped (offline default). Run `node cli/disappear.js workspace --live` to query Gmail, Drive & Calendar.')];
+    console.log(renderCloakBanner({ subtitle: 'GOOGLE WORKSPACE ONBOARDING · GMAIL, DRIVE & CALENDAR' }) + renderCard('Google CLI detection and query status', [
+      ...['gmail', 'drive', 'calendar'].map((k) => `${badge('info', r.onboarding[k].status === 'ready' ? 'detected' : 'missing')}  ${style.bold(k)} — ${r.onboarding[k].requiredScope}`),
       '', ...summaryLines,
     ]));
   });
@@ -138,7 +159,7 @@ async function cmdWorkspace() {
 
 async function cmdAudit() {
   const { auditLocalMachine, runDoctorAndDevAudit } = await import('../backend/auditors.js');
-  const allowLive = liveMode && !offlineMode;
+  const allowLive = liveMode;
   const [local, dev] = await Promise.all([auditLocalMachine({ live: allowLive }), runDoctorAndDevAudit({ live: allowLive })]);
   await out({ local, dev }, async (r) => {
     const { renderCloakBanner, renderCard, renderRiskBar, badge, style } = await import('./tui.js');
@@ -147,26 +168,29 @@ async function cmdAudit() {
 }
 
 async function cmdScan() {
-  if (offlineMode) die('`disappear scan` requires network access to query XposedOrNot; disabled by --offline.', 1, 'offline_mode');
+  if (offlineMode) die('`node cli/disappear.js scan` requires network access to query XposedOrNot; disabled by --offline.', 1, 'offline_mode');
+  if (!liveMode) die('Scan sends your full email to XposedOrNot. Use --live to opt in.', 1, 'consent_required');
   const email = (positional(1) || flag('email')).trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) die('Usage: disappear scan <email> [--json]');
+  if (!EMAIL_RE.test(email)) die('Usage: node cli/disappear.js scan <email> --live [--json]');
   const [{ enrichServiceInfo, classifySeverity, dedupeBreachesByDomain }, { findPlaybook }] = await Promise.all([import('../backend/directory.js'), import('../backend/playbooks.js')]);
   const map = new Map(), sources = [], errors = [];
   try {
     const resp = await fetch(`https://api.xposedornot.com/v1/breach-analytics?email=${encodeURIComponent(email)}`, {
-      signal: AbortSignal.timeout(8000),
+      redirect: 'error', signal: AbortSignal.timeout(8000),
       headers: { 'User-Agent': 'DisappearCLI/2.0', Accept: 'application/json' },
     });
     if (resp.ok) {
-      sources.push('XposedOrNot');
-      for (const item of (await resp.json())?.ExposedBreaches?.breaches_details || []) {
+      const items = (await resp.json())?.ExposedBreaches?.breaches_details;
+      if (!Array.isArray(items)) throw new Error('Unexpected breach response');
+      for (const item of items) {
         const name = String(item.breach || 'Unknown').trim();
         const exposedData = String(item.xposed_data || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean);
         const pb = findPlaybook(item.domain || name);
         const e = enrichServiceInfo(name, item.domain || '');
-        const privacyEmail = pb ? (pb.verifiedPrivacyEmail || '') : e.privacyEmail;
-        map.set(name.toLowerCase(), { serviceName: name, domain: pb?.domain || e.domain, isComboList: Boolean(e.isComboList), note: e.note || '', breachDate: item.xposed_date || 'Unknown', exposedData, severity: classifySeverity(exposedData), deleteUrl: pb?.deleteUrl || e.deleteUrl, privacyEmail });
+        const privacyEmail = pb ? (pb.privacyContactCandidate || '') : e.privacyEmail;
+        map.set(name.toLowerCase(), { serviceName: name, domain: pb?.domain || e.domain, isComboList: Boolean(e.isComboList), note: e.note || '', breachDate: item.xposed_date || 'Unknown', exposedData, severity: classifySeverity(exposedData), deleteUrl: pb?.deleteUrl || e.deleteUrl, privacyEmail, requiresRecipientVerification: true });
       }
+      sources.push('XposedOrNot');
     } else if (resp.status === 404) sources.push('XposedOrNot');
     else errors.push(`XposedOrNot returned HTTP ${resp.status}`);
   } catch (err) { errors.push(`XposedOrNot unreachable: ${err.message}`); }
@@ -183,13 +207,13 @@ async function cmdScan() {
 
 async function cmdTriageCsv() {
   const filePath = positional(1) || flag('csv');
-  if (!filePath) die('Usage: disappear triage-csv <passwords.csv> [--breached a,b] [--json]');
+  if (!filePath) die('Usage: node cli/disappear.js triage-csv <passwords.csv> [--breached a,b] [--json]');
   const csvText = readFileSafe(filePath, 'CSV file');
   const { buildRiskGraph } = await import('../backend/riskGraph.js');
   const breachedDomains = flag('breached').split(',').map((s) => s.trim()).filter(Boolean);
   await out(buildRiskGraph({ csvText, breachedDomains }), (r) => {
-    console.log(`\nMinimum-Cut Risk Graph — ${r.summary.headline}\nTotal: ${r.summary.totalAccounts} | Fix Today: ${r.summary.fixTodayCount} | Passkeys: ${r.summary.passkeyUpgradeCount} | Delete: ${r.summary.deleteInsteadCount} | Prune: ${r.summary.pruneNoiseCount}\n`);
-    for (const i of r.minimumCutQueue.slice(0, 12)) console.log(`  #${i.rank} [${i.action}] ${i.name} (${i.domain}) · cum. risk cut: ${i.cumulativeRiskReducedPct}%`);
+    console.log(`\nMinimum-Cut Risk Graph — ${r.summary.headline}\nTotal: ${r.summary.totalAccounts} | Fix Today: ${r.summary.fixTodayCount} | Passkeys: ${r.summary.passkeyUpgradeCount} | Review: ${r.summary.reviewCount} | Weak: ${r.summary.weakAccounts} | Weak outside queue: ${r.summary.weakOutsideQueue} | Prune: ${r.summary.pruneNoiseCount}\n`);
+    for (const i of r.minimumCutQueue.slice(0, 12)) console.log(`  #${i.rank} [${i.action}] ${i.name} (${i.domain}) · queue weight: ${i.cumulativeWeightPct}%`);
   });
 }
 
@@ -203,47 +227,42 @@ async function mapWithConcurrency(items, limit, fn) {
 
 async function cmdAuditCsv() {
   const filePath = positional(1) || flag('csv');
-  if (!filePath) die('Usage: disappear audit-csv <passwords.csv> [--offline] [--json]');
+  if (!filePath) die('Usage: node cli/disappear.js audit-csv <passwords.csv> [--live | --offline] [--json]');
   const csvText = readFileSafe(filePath, 'CSV file');
-  const [crypto, { parseRfc4180Csv, extractRegistrableDomain }] = await Promise.all([import('node:crypto'), import('../shared/csv.js')]);
-  const rows = parseRfc4180Csv(csvText);
-  if (rows.length < 2) die('CSV must contain a header row and at least one login.');
-  const h = rows[0].map((c) => c.trim().toLowerCase());
-  const nameIdx = h.findIndex((c) => c.includes('name') || c.includes('title'));
-  const urlIdx = h.findIndex((c) => c.includes('url') || c.includes('website') || c.includes('origin'));
-  const passIdx = h.findIndex((c) => c.includes('pass'));
-  if (passIdx === -1) die('No password column found in CSV.');
+  const [crypto, { passwordRows, extractRegistrableDomain }, { isWeakPassword }] = await Promise.all([
+    import('node:crypto'), import('../shared/csv.js'), import('../backend/riskGraph.js'),
+  ]);
   const groups = new Map();
   let total = 0;
-  for (let i = 1; i < rows.length; i += 1) {
-    const pw = rows[i][passIdx];
-    if (!pw) continue;
-    total += 1;
+  for (const { password: pw, url } of passwordRows(csvText)) {
+    total++;
     const hash = crypto.createHash('sha1').update(pw).digest('hex').toUpperCase();
-    const rawSite = (nameIdx >= 0 && rows[i][nameIdx]) || (urlIdx >= 0 && extractRegistrableDomain(rows[i][urlIdx])) || `Row #${i}`;
-    if (!groups.has(hash)) groups.set(hash, { isWeak: pw.length < 15, pwnCount: 0, sites: [] });
+    const rawSite = extractRegistrableDomain(url) || 'Entry ' + total;
+    if (!groups.has(hash)) groups.set(hash, { isWeak: isWeakPassword(pw), pwnCount: 0, sites: [] });
     groups.get(hash).sites.push(rawSite);
   }
-  const all = Array.from(groups.values()), toCheck = offlineMode ? [] : Array.from(groups.entries()).slice(0, 40);
+  const all = Array.from(groups.values()), toCheck = !liveMode ? [] : Array.from(groups.entries()).slice(0, 40);
   let failedChecks = 0;
   if (toCheck.length) {
     await mapWithConcurrency(toCheck, 8, async ([hash, info]) => {
       try {
         const resp = await fetch(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, {
-          signal: AbortSignal.timeout(8000),
+          redirect: 'error', signal: AbortSignal.timeout(8000),
           headers: { 'Add-Padding': 'true' },
         });
         if (!resp.ok) { failedChecks += 1; return; }
         const suffix = hash.slice(5);
-        for (const line of (await resp.text()).split(/\r?\n/)) {
+        const body = await resp.text();
+        if (!/^[0-9a-f]{35}:\d+\r?$/im.test(body)) { failedChecks++; return; }
+        for (const line of body.split(/\r?\n/)) {
           const [k, c] = line.split(':');
-          if (k && k.trim().toUpperCase() === suffix) { info.pwnCount = parseInt(c, 10) || 1; break; }
+          if (k && k.trim().toUpperCase() === suffix) { const count = Number(c); if (Number.isSafeInteger(count) && count > 0) { info.pwnCount = count; break; } }
         }
       } catch { failedChecks += 1; }
     });
   }
-  await out({ totalAccounts: total, uniquePasswords: all.length, checkedUnique: toCheck.length, failedChecks, skippedUnique: Math.max(0, all.length - toCheck.length), compromisedClusters: all.filter((g) => g.pwnCount > 0).map((g) => ({ pwnCount: g.pwnCount, sites: g.sites })), reusedClusters: all.filter((g) => g.sites.length > 1).map((g) => ({ count: g.sites.length, sites: g.sites })), weakPasswordGroups: all.filter((g) => g.isWeak).length },
-    (r) => console.log(`Accounts: ${r.totalAccounts} | Unique: ${r.uniquePasswords} | Reused: ${r.reusedClusters.length} | Weak (<15): ${r.weakPasswordGroups}`));
+  await out({ totalAccounts: total, uniquePasswords: all.length, checkedUnique: toCheck.length - failedChecks, attemptedUnique: toCheck.length, failedChecks, skippedUnique: Math.max(0, all.length - toCheck.length), compromisedClusters: all.filter((g) => g.pwnCount > 0).map((g) => ({ pwnCount: g.pwnCount, sites: g.sites })), reusedClusters: all.filter((g) => g.sites.length > 1).map((g) => ({ count: g.sites.length, sites: g.sites })), weakPasswordGroups: all.filter((g) => g.isWeak).length },
+    (r) => console.log(`Accounts: ${r.totalAccounts} | Unique: ${r.uniquePasswords} | Reused: ${r.reusedClusters.length} | Weak: ${r.weakPasswordGroups} | HIBP checked: ${r.checkedUnique} | Skipped: ${r.skippedUnique} | Failed: ${r.failedChecks} | Listed groups: ${r.compromisedClusters.length}`));
 }
 
 async function cmdPlan() {
@@ -256,19 +275,19 @@ async function cmdPlan() {
     const csvText = readFileSafe(csvPath, 'CSV file');
     const { buildRiskGraph } = await import('../backend/riskGraph.js');
     for (const i of buildRiskGraph({ csvText }).minimumCutQueue.slice(0, 10)) {
-      actions.push({ id: `pw_${i.rank}_${i.domain || i.name}`, category: i.action, target: i.name, exactAction: `${i.action.replace(/_/g, ' ')} on ${i.domain || i.name} (cum. risk cut ${i.cumulativeRiskReducedPct}%)`, url: i.targetUrl || '', irreversible: i.action === 'delete_account' });
+      actions.push({ id: `pw_${i.rank}`, category: i.action, target: i.domain || i.name, exactAction: `${i.action.replace(/_/g, ' ')} on ${i.domain || i.name} (queue weight ${i.cumulativeWeightPct}%)`, url: i.targetUrl || '', irreversible: i.action === 'delete_account' });
     }
   }
   for (const app of oauthFlag.split(',').map((s) => s.trim()).filter(Boolean)) {
-    actions.push({ id: `oauth_${app.toLowerCase().replace(/[^a-z0-9]/g, '_')}`, category: 'revoke_oauth', target: app, exactAction: `Open Google Connections (?filters=3,4) and revoke OAuth access for "${app}"`, url: 'https://myaccount.google.com/connections?filters=3,4', irreversible: true });
+    actions.push({ id: 'oauth_' + (actions.length + 1), category: 'revoke_oauth', target: app, exactAction: `Open Google Connections (?filters=3,4) and revoke OAuth access for "${app}"`, url: 'https://myaccount.google.com/connections?filters=3,4', irreversible: true });
   }
-  if (!actions.length) actions.push({ id: 'google_results_about_you', category: 'deindex_google', target: 'Google Results About You', exactAction: 'Enable automatic monitoring & 1-click de-indexing', url: GOOGLE_REMOVAL_TOOLS.resultsAboutYou, irreversible: false });
+  if (!actions.length) actions.push({ id: 'google_results_about_you', category: 'deindex_google', target: 'Google Results About You', exactAction: 'Review monitoring settings for Google Results About You', url: GOOGLE_REMOVAL_TOOLS.resultsAboutYou, irreversible: false });
   const plan = buildActionPlan({ actions });
+  if (outPath && csvPath && path.resolve(outPath) === path.resolve(csvPath)) die('Use a separate output path');
   if (outPath) {
     const resolved = path.resolve(outPath);
     try {
-      if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) die(`Refusing to overwrite symlink: ${resolved}`, 1, 'symlink_refused');
-      fs.writeFileSync(resolved, `${JSON.stringify(plan, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      writePrivate(resolved, plan);
     } catch (err) { die(`Unable to write plan file (${resolved}): ${err.message}`, 1, 'file_write_error'); }
   }
   await out({ ...plan, planFile: outPath ? path.resolve(outPath) : null }, async (r) => {
@@ -279,15 +298,17 @@ async function cmdPlan() {
 
 async function cmdAct() {
   const planPath = flag('plan');
-  if (!planPath) die('Usage: disappear act --plan <plan.json> [--playwright] [--dry-run] [--json]');
+  if (!planPath) die('Usage: node cli/disappear.js act --plan <plan.json> [--playwright] [--dry-run] [--json]');
+  if (offlineMode && !args.includes('--dry-run')) die('Only dry runs are allowed offline.', 1, 'offline_mode');
   const planObj = readJsonSafe(planPath, 'plan file');
   const { executeActionPlan } = await import('../backend/executor.js');
   const res = await executeActionPlan(planObj, { dryRun: args.includes('--dry-run'), usePlaywright: args.includes('--playwright') });
   if (res.error === 'confirmation_required') { process.stderr.write(`${JSON.stringify({ error: res.error, message: res.message })}\n`); process.exit(2); }
-  await out(res, (r) => console.log(`Executed: ${r.executed} | Skipped: ${r.skipped} | Aborted: ${r.aborted} | Dry-Run: ${r.dryRun}`));
+  await out(res, (r) => console.log(`Local fixes: ${r.executed} | Browser handoffs: ${r.browserHandoffs} | Skipped: ${r.skipped} | Aborted: ${r.aborted} | Dry-Run: ${r.dryRun}`));
 }
 
 async function cmdAutopilot() {
+  if (offlineMode && !args.includes('--dry-run')) die('Only dry runs are allowed offline.', 1, 'offline_mode');
   const { buildAutopilotPlan, runAutopilot } = await import('./autopilot.js');
   const csvPath = flag('csv'), domainsFlag = flag('domains'), limit = parseInt(flag('limit', '15'), 10) || 15;
   let plan;
@@ -296,7 +317,7 @@ async function cmdAutopilot() {
     const { buildRiskGraph } = await import('../backend/riskGraph.js');
     plan = buildAutopilotPlan({ queue: buildRiskGraph({ csvText }).minimumCutQueue, limit });
   } else if (domainsFlag) plan = buildAutopilotPlan({ domains: domainsFlag.split(',').map((s) => s.trim()).filter(Boolean), limit });
-  else die('Usage: disappear autopilot (--csv <file> | --domains <a,b>) [--limit 15] [--playwright] [--dry-run] [--json]');
+  else die('Usage: node cli/disappear.js autopilot (--csv <file> | --domains <a,b>) [--limit 15] [--playwright] [--dry-run] [--json]');
   const res = await runAutopilot(plan, { dryRun: args.includes('--dry-run'), usePlaywright: args.includes('--playwright') });
   if (res.error === 'confirmation_required') { process.stderr.write(`${JSON.stringify({ error: res.error, message: res.message })}\n`); process.exit(2); }
   await out(res, (r) => console.log(`Autopilot Plan: ${r.totalSteps} steps (autoSubmit=${r.autoSubmit})`));
@@ -308,17 +329,17 @@ async function cmdPlaybooks() {
   if (domain) {
     const pb = findPlaybook(domain);
     if (!pb) die(`No playbook found for ${domain}`, 1, 'not_found');
-    return out({ found: true, playbook: pb }, (r) => console.log(`${r.playbook.name} (${r.playbook.domain}) · ${r.playbook.verifiedPrivacyEmail || r.playbook.removalChannel}`));
+    return out({ found: true, playbook: pb }, (r) => console.log(`${r.playbook.name} (${r.playbook.domain}) · ${r.playbook.privacyContactCandidate || r.playbook.removalChannel}`));
   }
   const { schemaVersion, license, sites } = loadPlaybooks();
-  await out({ schemaVersion, license, count: sites.length, sites }, (r) => console.log(`Verified Site Playbooks: ${r.count} sites (v${r.schemaVersion})`));
+  await out({ schemaVersion, license, count: sites.length, sites }, (r) => console.log(`Local site references (verify before use): ${r.count} sites (v${r.schemaVersion})`));
 }
 
 async function cmdMentions() {
   const { buildMentionDorks, classifyMentionUrl, DARK_WEB_NEUTRALIZATION_KIT, GOOGLE_REMOVAL_TOOLS } = await import('../backend/mentionsRadar.js');
   const fullName = flag('name'), email = flag('email'), city = flag('city'), company = flag('company'), urlsFlag = flag('urls');
-  if (!fullName && !email && !urlsFlag) die('Usage: disappear mentions --name "Name" [--email <e>] [--city <c>] [--urls "https://..."] [--verify] [--json]');
-  const verifyContact = args.includes('--verify') && !offlineMode;
+  if (!fullName && !email && !urlsFlag) die('Usage: node cli/disappear.js mentions --name "Name" [--email <e>] [--city <c>] [--urls "https://..."] [--verify --live] [--json]');
+  const verifyContact = args.includes('--verify') && liveMode;
   const dorks = buildMentionDorks({ fullName, email, city, company });
   const urls = urlsFlag ? urlsFlag.split(',').map((u) => u.trim()).filter(Boolean) : [];
   const mentions = await Promise.all(urls.slice(0, 20).map((u) => classifyMentionUrl(u, { email, fullName, hasPii: args.includes('--pii'), isDeletedOnSource: args.includes('--deleted'), verifyContact })));
@@ -330,17 +351,17 @@ async function cmdMentions() {
 
 async function cmdBrokers() {
   const { DATA_BROKERS } = await import('../backend/directory.js');
-  await out({ count: DATA_BROKERS.length, brokers: DATA_BROKERS }, (r) => { for (const b of r.brokers) console.log(`- ${b.serviceName} (${b.domain}) | ${b.deleteUrl} | ${b.privacyEmail || 'portal-only'}`); });
+  await out({ count: DATA_BROKERS.length, requiresRecipientVerification: true, brokers: DATA_BROKERS }, (r) => { for (const b of r.brokers) console.log(`- ${b.serviceName} (${b.domain}) | ${b.deleteUrl} | ${b.privacyEmail || 'portal-only'}`); });
 }
 
 async function cmdDraft() {
   const serviceName = flag('service'), email = flag('email').trim().toLowerCase(), framework = flag('framework', 'combined').toLowerCase();
-  if (!serviceName || !EMAIL_RE.test(email)) die('Usage: disappear draft --service <name> --email <valid-email> [--framework combined|gdpr|ccpa] [--json]');
+  if (!serviceName || !EMAIL_RE.test(email)) die('Usage: node cli/disappear.js draft --service <name> --email <valid-email> [--framework combined|gdpr|ccpa] [--compose-link] [--json]');
   if (!['combined', 'gdpr', 'ccpa'].includes(framework)) die(`Invalid --framework "${framework}". Use combined, gdpr, or ccpa.`);
   const [{ enrichServiceInfo }, { findPlaybook }] = await Promise.all([import('../backend/directory.js'), import('../backend/playbooks.js')]);
   const pb = findPlaybook(serviceName);
   const e = enrichServiceInfo(serviceName, pb?.domain || '');
-  const to = pb ? (pb.verifiedPrivacyEmail || '') : e.privacyEmail;
+  const to = pb ? (pb.privacyContactCandidate || '') : e.privacyEmail;
   const deleteUrl = pb?.deleteUrl || e.deleteUrl;
   const cit = framework === 'gdpr'
     ? 'GDPR Article 17(1) (with downstream notification under Article 19) within the statutory 1-month period (Article 12(3))'
@@ -349,8 +370,9 @@ async function cmdDraft() {
       : 'GDPR Article 17(1)/19 (1-month statutory period, Art. 12(3)) and CCPA/CPRA §1798.105 (45-day statutory period, §1798.130)';
   const subject = `Formal Data Deletion Request — ${email}`;
   const body = `To the Privacy Team at ${serviceName},\n\nPursuant to ${cit}, please permanently delete all personal data associated with ${email} and confirm in writing.\n\nThank you,\n${email}`;
-  const gmailComposeUrl = to ? `https://mail.google.com/mail/?${new URLSearchParams({ view: 'cm', fs: '1', to, su: subject, body }).toString()}` : '';
-  await out({ serviceName, email, framework, to, deleteUrl, subject, body, gmailComposeUrl }, (r) => console.log(`To: ${r.to || '(portal-only)'}\nPortal: ${r.deleteUrl}\nSubject: ${r.subject}\n\n${r.body}`));
+  const gmailComposeUrl = to && args.includes('--compose-link') && !offlineMode ? `https://mail.google.com/mail/?${new URLSearchParams({ view: 'cm', fs: '1', to, su: subject, body }).toString()}` : '';
+  await out({ serviceName, email, framework, to, requiresRecipientVerification: true,
+    contactSource: pb?.contactSource || e.contactSource, contactReviewedAt: null, deleteUrl, subject, body, gmailComposeUrl }, (r) => console.log(`Verify the address on the service website before sending.\nTo: ${r.to || '(portal-only)'}\nPortal: ${r.deleteUrl}\nSubject: ${r.subject}\n\n${r.body}`));
 }
 
 async function cmdPrompt() {
@@ -360,15 +382,15 @@ async function cmdPrompt() {
 
 async function cmdOnboard() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    die('Guided onboarding requires a live terminal TTY. For non-interactive agents, run `disappear help --json` or `disappear doctor --json`.', 2, 'confirmation_required');
+    die('Guided onboarding requires a live terminal TTY. For non-interactive agents, run `node cli/disappear.js help --json` or `node cli/disappear.js doctor --json`.', 2, 'confirmation_required');
   }
   const { runOnboard } = await import('./onboard.js');
-  await runOnboard({ offline: offlineMode });
+  await runOnboard({ offline: !liveMode });
 }
 
 async function cmdRunbook() {
   const { compileRunbook, syncRunbookToState, defaultStatePath } = await import('../backend/runbook.js');
-  const planPath = flag('plan') || path.join(os.homedir(), '.disappear', 'plan.json');
+  const planPath = flag('plan') || path.join(os.homedir(), '.disappear-local', 'plan.json');
   const statePath = flag('state') || defaultStatePath();
   const email = flag('email').trim().toLowerCase();
   const fullName = flag('name').trim();
@@ -377,10 +399,11 @@ async function cmdRunbook() {
   if (!['combined', 'gdpr', 'ccpa'].includes(framework)) die(`Invalid --framework "${framework}". Use combined, gdpr, or ccpa.`);
   const planObj = readJsonSafe(planPath, 'plan file');
   const runbook = compileRunbook(planObj, { email, fullName, framework });
+  if (path.resolve(statePath) === path.resolve(planPath)) die('Use a separate path for state.');
   const synced = syncRunbookToState(runbook, statePath);
   await out({ ...runbook, statePath: synced.statePath, summary: synced.summary }, async (r) => {
     const { renderCloakBanner, renderCard, badge, style } = await import('./tui.js');
-    console.log(renderCloakBanner({ subtitle: '2-PHASE AGENTIC HITL RUNBOOK (PREP HANDS-FREE · APPROVE TO SUBMIT)' }) + renderCard(`Compiled Runbook · ${r.totalSteps} Steps (state: ${r.statePath})`, r.steps.map((s) => `${style.bold(`#${s.rank}`)} ${badge('info', s.recipeType)}  ${style.bold(s.target)} ${style.dim(`(${s.id})`)}`)));
+    console.log(renderCloakBanner({ subtitle: 'LOCAL PREVIEW · HUMAN EXECUTION ONLY' }) + renderCard(`Compiled Runbook · ${r.totalSteps} Steps (state: ${r.statePath})`, r.steps.map((s) => `${style.bold(`#${s.rank}`)} ${badge('info', s.recipeType)}  ${style.bold(s.target)} ${style.dim(`(${s.id})`)}`)));
   });
 }
 
@@ -390,33 +413,24 @@ async function cmdNext() {
   let res;
   try { res = getNextAction(statePath); } catch (err) { die(err.message, 1, 'state_error'); }
   await out(res, async (r) => {
-    const { renderCard, badge, style } = await import('./tui.js');
-    if (r.done || !r.next) {
-      console.log(renderCard('Agent Loop · Queue Complete', [`All ${r.summary.total} items processed (submitted=${r.summary.submitted}, done=${r.summary.done}, skipped=${r.summary.skipped}, blocked=${r.summary.blocked}).`]));
-      return;
-    }
-    const n = r.next;
-    console.log(renderCard(`Next Action [${n.status.toUpperCase()}] · ${n.target} (${n.id})`, [
-      `${badge('info', n.recipeType)}  ${n.irreversible ? badge('irreversible', 'Tier 3') : badge('warn', 'Tier 2')}  ${style.dim(`remaining: ${r.remaining}`)}`,
-      ...(n.url ? [`URL: ${n.url}`] : []),
-      ...(n.privacyEmail ? [`Verified Email: ${n.privacyEmail}`] : []),
-      '',
-      style.bold('Phase A · Hands-Free Prep:'),
-      ...n.prepSteps.map((s) => `  • ${s}`),
-      '',
-      style.bold('Phase B · Human Approval Gate:'),
-      `  ${n.approvalPrompt}`,
+    const { renderCard } = await import('./tui.js');
+    const state = r.missing ? 'No queue' : r.expired ? 'Expired' : r.done ? 'Complete' : r.next ? 'Local preview' : 'Blocked';
+    console.log(renderCard('Queue · ' + state, [
+      'Remaining: ' + r.remaining + ' · Blocked: ' + r.summary.blocked,
+      ...(r.next ? ['Item #' + r.next.rank + ' · ' + r.next.id + ' · ' + r.next.status] : []),
+      'Use the local plan to review details. Status never grants approval.',
     ]));
   });
 }
 
 async function cmdMark() {
   const { markActionStatus, defaultStatePath } = await import('../backend/runbook.js');
-  const id = positional(1), status = positional(2), note = flag('note'), statePath = flag('state') || defaultStatePath();
-  if (!id || !status) die('Usage: disappear mark <id> <pending|prefilled|awaiting_approval|submitted|blocked_captcha|blocked_auth|skipped|done> [--note "..."] [--state <state.json>] [--json]');
+  const id = positional(1), status = positional(2), statePath = flag('state') || defaultStatePath();
+  if (args.some(a => a === '--note' || a.startsWith('--note='))) die('Free-text notes are disabled for privacy.');
+  if (!id || !status) die('Usage: node cli/disappear.js mark <id> <pending|prefilled|awaiting_approval|submitted|blocked_captcha|blocked_auth|skipped|done> [--state <state.json>] [--json]');
   let res;
-  try { res = markActionStatus(statePath, id, status, { note }); } catch (err) { die(err.message, 1, 'state_error'); }
-  await out(res, (r) => console.log(`Marked ${r.updated.id} → ${r.updated.status}${r.updated.followUpBy ? ` (statutory follow-up by ${r.updated.followUpBy})` : ''}`));
+  try { res = markActionStatus(statePath, id, status); } catch (err) { die(err.message, 1, 'state_error'); }
+  await out(res, (r) => console.log(`Marked ${r.updated.id} → ${r.updated.status}${r.updated.followUpBy ? ` (suggested follow-up by ${r.updated.followUpBy})` : ''}`));
 }
 
 const ROUTES = {
@@ -436,13 +450,19 @@ if (rawCmd && rawCmd !== 'help' && rawCmd !== '-h' && rawCmd !== '--help' && arg
   if (entry) { await cmdHelp(entry); process.exit(0); }
 }
 
-if (rawCmd && !ROUTES[rawCmd]) {
-  die(`Unknown command "${rawCmd}". Run \`disappear help --json\` to see available commands.`, 1, 'unknown_command');
+if (summaryOnly && !['triage-csv', 'audit-csv', 'workspace'].includes(command)) {
+  die('Summary output is available for triage-csv, audit-csv and workspace only.');
+}
+
+if (rawCmd && !Object.hasOwn(ROUTES, rawCmd)) {
+  die(`Unknown command "${rawCmd}". Run \`node cli/disappear.js help --json\` to see available commands.`, 1, 'unknown_command');
 }
 
 // Bare `disappear` in an interactive human terminal launches guided onboarding
 if (!rawCmd && !jsonMode && process.stdin.isTTY && process.stdout.isTTY) {
   await cmdOnboard();
 } else {
-  await ROUTES[command]();
+  try {
+    await ROUTES[command]();
+  } catch (err) { die(err.message, 1, 'operation_failed'); }
 }

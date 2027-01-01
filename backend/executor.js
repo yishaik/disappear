@@ -6,26 +6,21 @@ import { stdin as defaultInput, stdout as defaultOutput } from 'node:process';
 import { openBrowser, sanitizeExternalUrl, stripAnsi } from '../shared/csv.js';
 import { badge, style, renderCard } from '../cli/tui.js';
 
-const IRREVERSIBLE = new Set(['delete_account', 'revoke_oauth', 'revoke_token', 'delete_file', 'wipe_local']);
+import { resolveAction } from './actions.js';
+import { logDecision } from '../shared/privateFiles.js';
 
 export function buildActionPlan({ actions = [] } = {}) {
-  const normalized = (actions || []).map((a, idx) => {
-    const category = String(a.category || 'manual_review');
-    // Tier-3 categories can NEVER be downgraded by an untrusted plan.json setting irreversible=false
-    const irreversible = Boolean(a.irreversible) || IRREVERSIBLE.has(category);
+  if (!Array.isArray(actions)) throw new Error('Expected a list of actions');
+  const seen = new Set();
+  const normalized = actions.map((a, idx) => {
+    const { category, target, exactAction, irreversible, url, reviewOnly } = resolveAction(a);
+    const id = stripAnsi(a.id || `act_${idx + 1}`).trim();
+    if (!/^[a-zA-Z0-9_.-]{1,200}$/.test(id) || seen.has(id)) throw new Error('Action IDs must be unique and valid');
+    seen.add(id);
     return {
-      id: stripAnsi(a.id || `act_${idx + 1}`),
-      rank: idx + 1,
-      tier: irreversible ? 3 : 2,
-      category,
-      target: stripAnsi(a.target || 'Unknown Target'),
-      exactAction: stripAnsi(a.exactAction || 'Review and confirm manually'),
-      impact: stripAnsi(a.impact || (irreversible ? 'Irreversible — cannot be undone automatically.' : 'Reversible state change.')),
-      url: a.url ? sanitizeExternalUrl(a.url) : '',
-      reversible: !irreversible,
-      irreversible,
-      humanApprovalRequired: true,
-      approved: false,
+      id, rank: idx + 1, tier: irreversible ? 3 : 2, category, target, exactAction, url, reviewOnly,
+      impact: reviewOnly ? 'No automatic action.' : irreversible ? 'Potentially irreversible. Verify the account and destination.' : 'Review before continuing.',
+      reversible: !irreversible, irreversible, humanApprovalRequired: true, approved: false,
     };
   });
   return {
@@ -39,20 +34,9 @@ export function buildActionPlan({ actions = [] } = {}) {
 }
 
 function appendAuditLog(e) {
-  try {
-    const dir = path.join(os.homedir(), '.disappear');
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (fs.lstatSync(dir).isSymbolicLink()) return;
-    const logPath = path.join(dir, 'audit.log');
-    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0);
-    const fd = fs.openSync(logPath, flags, 0o600);
-    try {
-      const line = `${JSON.stringify({ ts: new Date().toISOString(), id: e.id, tier: e.tier, category: e.category, target: e.target, decision: e.decision })}\n`;
-      fs.writeSync(fd, line);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch { /* read-only home or symlink refusal */ }
+  logDecision(path.join(os.homedir(), '.disappear-local', 'audit.log'), {
+    ts: new Date().toISOString(), rank: e.rank, tier: e.tier, category: e.category, decision: e.decision,
+  });
 }
 
 /** Declarative local remediation only — never executes arbitrary commands from plan.json. */
@@ -81,12 +65,12 @@ export async function executeActionPlan(
   } = {}
 ) {
   const validated = buildActionPlan({ actions: plan?.actions || [] });
-  if (dryRun) return { ...validated, dryRun: true, executed: 0, skipped: 0, aborted: false };
+  if (dryRun) return { ...validated, dryRun: true, executed: 0, browserHandoffs: 0, skipped: 0, aborted: false };
   if (!isInteractiveTty) {
     return {
       ...validated,
       error: 'confirmation_required',
-      message: 'Refusing to execute mutations without an interactive human TTY. Run `disappear act --plan <plan.json>` in an interactive terminal or pass `--dry-run --json` to preview.',
+      message: 'Refusing to execute mutations without an interactive human TTY. Run `node cli/disappear.js act --plan <plan.json>` in an interactive terminal or pass `--dry-run --json` to preview.',
       dryRun: false,
       executed: 0,
       skipped: 0,
@@ -95,7 +79,7 @@ export async function executeActionPlan(
   }
 
   let browser = null, page = null;
-  if (usePlaywright) {
+  if (usePlaywright && validated.actions.some((a) => a.url)) {
     try {
       const pw = await import('playwright');
       browser = await pw.chromium.launch({ headless: false });
@@ -104,7 +88,7 @@ export async function executeActionPlan(
   }
 
   const rl = readline.createInterface({ input, output });
-  let executed = 0, skipped = 0, aborted = false;
+  let executed = 0, browserHandoffs = 0, skipped = 0, aborted = false;
   try {
     console.log(renderCard(`Approval-Gated Executor (${validated.totalActions} actions · Default = Skip)`, [
       `${badge('safe', 'Tier 2')} Reversible actions require explicit ${style.bold('y')} (Enter skips).`,
@@ -119,6 +103,11 @@ export async function executeActionPlan(
       if (act.url) console.log(`  ${style.dim('URL:')}     ${act.url}`);
       if (act.category === 'fix_ssh_perms') console.log(`  ${style.dim('Local:')}   chmod 0700 ~/.ssh (native, symlink-safe)`);
 
+      if (act.reviewOnly || (!act.url && act.category !== 'fix_ssh_perms')) {
+        skipped++;
+        appendAuditLog({ ...act, decision: 'review_only' });
+        continue;
+      }
       let ans = '';
       try {
         ans = (await rl.question(act.irreversible ? `  Type "${target}" to approve, [Enter] to skip, or [q] to abort: ` : '  Approve? [y] Yes / [Enter] Skip / [q] Abort all: ')).trim();
@@ -128,9 +117,10 @@ export async function executeActionPlan(
         break;
       }
       if (ans.toLowerCase() === 'q') { aborted = true; appendAuditLog({ ...act, decision: 'aborted' }); break; }
-      const ok = act.irreversible ? ans.toLowerCase() === target.toLowerCase() : /^(y|yes)$/i.test(ans);
+      const ok = act.irreversible ? ans === target : /^(y|yes)$/i.test(ans);
       if (!ok) { skipped += 1; appendAuditLog({ ...act, decision: 'skipped' }); console.log(`  ${style.muted('→ Skipped.')}\n`); continue; }
 
+      appendAuditLog({ ...act, decision: 'confirmed' });
       act.approved = true;
       if (act.category === 'fix_ssh_perms') {
         const res = runDeclarativeLocalFix(act.category);
@@ -140,16 +130,16 @@ export async function executeActionPlan(
         continue;
       }
       if (act.url) {
-        if (page) await page.goto(act.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        if (page) await page.goto(act.url, { waitUntil: 'domcontentloaded' });
         else openBrowser(act.url);
         await rl.question('  Sign in / confirm in browser, then press [Enter] for next: ');
-        appendAuditLog({ ...act, decision: 'executed_browser_handoff' });
-        executed += 1;
+        appendAuditLog({ ...act, decision: 'browser_handoff_only' });
+        browserHandoffs += 1;
       }
     }
   } finally {
     rl.close();
     if (browser) await browser.close().catch(() => {});
   }
-  return { ...validated, dryRun: false, executed, skipped, aborted };
+  return { ...validated, dryRun: false, executed, browserHandoffs, skipped, aborted };
 }

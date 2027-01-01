@@ -16,6 +16,11 @@ import { parseRfc4180Csv, extractRegistrableDomain, sanitizeExternalUrl } from '
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'cli', 'disappear.js');
 
+// Never stage plans or audit records in the developer's real home directory.
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'disappear-test-home-'));
+process.env.HOME = process.env.USERPROFILE = testHome;
+test.after(() => fs.rmSync(testHome, { recursive: true, force: true }));
+
 function runCli(args) {
   return execFileSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
 }
@@ -76,11 +81,12 @@ test('Zero-Bounce Directory: never fabricates privacy@<unknown>, separates combo
   assert.equal(DATA_BROKERS.length, 12);
 });
 
-test('Playbooks Registry: all curated sites use HTTPS URLs, valid weights & verified emails', () => {
+test('Playbooks Registry: all curated sites use HTTPS URLs, valid weights and contact warnings', () => {
   const { sites } = loadPlaybooks();
   assert.ok(sites.length >= 35);
   const PASSIVE_POLICY_RE = /\/(privacy[-_]?policy|privacy[-_]?notice|privacypolicy)(\.html)?\/?$/i;
   for (const s of sites) {
+    assert.equal(s.requiresRecipientVerification, true);
     assert.ok(s.domain && s.name && s.riskWeight >= 10 && s.riskWeight <= 100);
     for (const f of ['passkeyUrl', 'changePasswordUrl', 'deleteUrl']) {
       if (s[f]) assert.match(s[f], /^https:\/\//);
@@ -121,7 +127,7 @@ test('Stress & Zero-Password-Leak: 1,000-row hostile RFC 4180 CSV audit + Minimu
     assert.ok(!rgStr.includes(secretA) && !rgStr.includes('routerpass'));
     assert.equal(rg.summary.pruneNoiseCount, 1);
     assert.equal(rg.summary.fixTodayCount, 2);
-    assert.ok(rg.summary.minimumCutRiskReducedPct >= 80);
+    assert.ok(rg.summary.queueWeightPct >= 80);
   } finally {
     fs.rmSync(tmpFile, { force: true });
   }
@@ -172,5 +178,5 @@ test('Web Mentions, Autopilot, Draft, Prompt & URL/CSV Sanitization', async () =
   assert.equal(draft.to, 'privacy@whitepages.com');
 
   const promptTxt = runCli(['prompt']);
-  assert.ok(promptTxt.includes('2027') && promptTxt.includes('disappear act'));
+  assert.ok(promptTxt.includes('local preview') && promptTxt.includes('Never use a browser'));
 });

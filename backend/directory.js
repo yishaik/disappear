@@ -82,14 +82,19 @@ export function enrichServiceInfo(serviceName = "", rawDomain = "") {
   if (isComboListBreach(serviceName)) return { domain: "", deleteUrl: "", privacyEmail: "", privacyEmailVerified: false, removalChannel: "combo_list", isComboList: true, note: "Credential stuffing / combo-list compilation — not a single company you can email. Rotate any reused password." };
   const key = String(serviceName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const normDomain = String(rawDomain || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/:\d+$/, "").replace(/^www\./, "");
-  const domainKey = normDomain.split(".")[0];
-  const brokerMatch = DATA_BROKERS.find((b) => b.id === key || b.domain === normDomain || (domainKey && b.domain.split(".")[0] === domainKey) || b.serviceName.toLowerCase().replace(/[^a-z0-9]/g, "") === key);
-  const matched = brokerMatch || SERVICE_DIRECTORY[key] || (domainKey ? SERVICE_DIRECTORY[domainKey] : null) || null;
-  const cleanDomain = (matched?.domain || normDomain).toLowerCase();
-  const deleteUrl = matched?.deleteUrl || `https://www.google.com/search?q=${encodeURIComponent(`"${serviceName || cleanDomain}" ("delete account" OR "privacy request" OR "data deletion")`)}`;
-  const privacyEmail = matched?.privacyEmail || "";
-  const privacyEmailVerified = Boolean(privacyEmail);
-  return { domain: cleanDomain, deleteUrl, privacyEmail, privacyEmailVerified, removalChannel: privacyEmailVerified ? "email_and_portal" : "portal_only", isComboList: false, note: matched?.note || (privacyEmailVerified ? "" : "No curated deletion portal or verified privacy email on file — search leads directly to the official deletion form instead of a passive privacy policy.") };
+  const entries = [...DATA_BROKERS, ...Object.values(SERVICE_DIRECTORY)];
+  const exactDomain = normDomain || (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(serviceName) ? serviceName.toLowerCase() : '');
+  const matched = exactDomain
+    ? entries.find((entry) => entry.domain === exactDomain)
+    : DATA_BROKERS.find((b) => b.id === key) || (Object.hasOwn(SERVICE_DIRECTORY, key) ? SERVICE_DIRECTORY[key] : null);
+  const privacyEmail = matched?.privacyEmail || '';
+  return {
+    domain: matched?.domain || normDomain,
+    deleteUrl: matched?.deleteUrl || '',
+    privacyEmail, privacyEmailVerified: false, contactSource: matched ? 'local_directory' : 'unknown',
+    removalChannel: privacyEmail ? 'email_and_portal' : 'portal_only',
+    isComboList: false, note: matched?.note || 'Check the current official privacy page before disclosing any personal information.',
+  };
 }
 
 export function classifySeverity(exposedData = []) {

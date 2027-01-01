@@ -1,495 +1,17 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Disappear — Agentic Privacy CLI (Hands-Free Prep, HITL Approvals Only)</title>
-  <meta name="description" content="Disappear is a 100% local, zero-dependency agentic privacy CLI that AI agents (Claude Code, Antigravity, Codex, Cursor, Gemini) run hands-free — drafting GDPR emails and pre-filling DSAR forms in your browser, pausing only for HITL approvals." />
-  <meta name="keywords" content="agentic privacy CLI, hands-free AI agent security, HITL approvals, local data removal, breach scanner CLI, GDPR deletion automation, OAuth audit, password triage, Claude Code skill, llms.txt" />
-  <meta name="author" content="Adam Gavish" />
-  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
-  <meta name="theme-color" content="#F6F5F0" />
-  <link rel="canonical" href="https://disappear.gavish.ai/" />
-
-  <!-- Open Graph -->
-  <meta property="og:site_name" content="Disappear" />
-  <meta property="og:title" content="Disappear — Agentic Privacy CLI (Hands-Free Prep, HITL Approvals Only)" />
-  <meta property="og:description" content="Your AI agent cleans up your digital footprint hands-free. You only tap Approve. 100% local, 0 dependencies." />
-  <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://disappear.gavish.ai/" />
-  <meta property="og:image" content="https://disappear.gavish.ai/cover.jpg" />
-  <meta property="og:image:alt" content="Disappear — Agentic Privacy CLI with HITL Approvals" />
-  <meta property="og:locale" content="en_US" />
-
-  <!-- Twitter / X Card -->
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Disappear — Agentic Privacy CLI (Hands-Free Prep, HITL Approvals Only)" />
-  <meta name="twitter:description" content="Your AI agent cleans up your digital footprint hands-free. You only tap Approve. 100% local, 0 dependencies." />
-  <meta name="twitter:image" content="https://disappear.gavish.ai/cover.jpg" />
-  <meta name="twitter:creator" content="@adamgavish" />
-
-  <!-- AI Agent & Answer Engine Discovery -->
-  <link rel="alternate" type="text/markdown" href="https://disappear.gavish.ai/llms.txt" title="Disappear LLM Context (llms.txt)" />
-  <link rel="alternate" type="text/markdown" href="https://disappear.gavish.ai/llms-full.txt" title="Disappear Full LLM Reference (llms-full.txt)" />
-  <link rel="alternate" type="text/markdown" href="https://disappear.gavish.ai/SKILL.md" title="Disappear Universal Agent Skill (SKILL.md)" />
-
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
-
-  <!-- Structured Data (JSON-LD) for Google & AI Answer Engines -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://disappear.gavish.ai/#website",
-        "url": "https://disappear.gavish.ai/",
-        "name": "Disappear",
-        "description": "Agentic privacy CLI that AI agents run hands-free, with HITL for approvals only.",
-        "inLanguage": "en-US"
-      },
-      {
-        "@type": "SoftwareApplication",
-        "@id": "https://disappear.gavish.ai/#software",
-        "name": "Disappear",
-        "alternateName": "Disappear CLI",
-        "url": "https://disappear.gavish.ai/",
-        "downloadUrl": "https://www.npmjs.com/package/disappear-cli",
-        "codeRepository": "https://github.com/agavish/disappear",
-        "applicationCategory": "SecurityApplication",
-        "operatingSystem": "macOS, Linux, Windows (WSL)",
-        "softwareVersion": "2.0.8",
-        "license": "https://opensource.org/licenses/MIT",
-        "isAccessibleForFree": true,
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "author": {
-          "@type": "Person",
-          "name": "Adam Gavish",
-          "url": "https://gavish.ai",
-          "sameAs": ["https://github.com/agavish", "https://x.com/adamgavish"]
-        },
-        "description": "100% local, zero-dependency agentic privacy CLI that AI agents run hands-free — auditing breaches, drafting GDPR/CCPA emails, pre-filling OneTrust/DSAR webforms via runbook/next/mark, and pausing strictly for human-in-the-loop (HITL) approvals.",
-        "featureList": [
-          "2-Phase Agentic HITL Loop: hands-free prep (runbook, next, mark) + single human approval gate before Submit, Send, or Revoke",
-          "100% local execution with zero external npm dependencies and 73ms cold start",
-          "Minimum-Cut Risk Graph password CSV triage with zero raw password leaks",
-          "Non-TTY hard refusal (exit code 2) on destructive terminal commands",
-          "Zero-bounce verified Site Playbooks, OneTrust DSAR forms, and 30/45-day statutory tracking"
-        ]
-      }
-    ]
-  }
-  </script>
-
-  <style>
-    :root {
-      --bg: #F6F5F0;
-      --surface: #FFFFFF;
-      --ink: #141413;
-      --muted: #575754;
-      --rule: #DCDAD2;
-      --rule-strong: #141413;
-      --crimson: #B91C1C;
-      --pine: #15803D;
-      --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; overflow-x: clip; }
-    body {
-      background: var(--bg);
-      color: var(--ink);
-      font-family: var(--font-sans);
-      font-size: 16px;
-      line-height: 1.55;
-      overflow-x: clip;
-      -webkit-font-smoothing: antialiased;
-    }
-    a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1060px; margin: 0 auto; padding: 0 max(20px, env(safe-area-inset-left)); }
-
-    /* Nav */
-    header {
-      border-bottom: 1px solid var(--rule);
-      background: rgba(246, 245, 240, 0.94);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      position: sticky;
-      top: 0;
-      z-index: 40;
-    }
-    .nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      height: 60px;
-    }
-    .brand-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--font-display);
-      font-weight: 700;
-      font-size: 15px;
-      letter-spacing: 0.08em;
-      white-space: nowrap;
-    }
-    .npm-badge {
-      display: inline-flex;
-      align-items: stretch;
-      border: 1px solid var(--rule-strong);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      line-height: 1;
-      white-space: nowrap;
-      text-decoration: none;
-    }
-    .npm-badge:hover { border-color: var(--crimson); }
-    .npm-badge-k {
-      background: var(--crimson);
-      color: #FFFFFF;
-      padding: 4px 6px;
-      letter-spacing: 0.04em;
-    }
-    .npm-badge-v {
-      background: var(--surface);
-      color: var(--ink);
-      padding: 4px 7px;
-      letter-spacing: 0.03em;
-    }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--muted);
-      flex-shrink: 0;
-    }
-    .nav-links a:hover { color: var(--ink); }
-    .nav-cta {
-      background: var(--ink);
-      color: var(--bg) !important;
-      padding: 8px 14px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .nav-cta:hover { background: var(--crimson); }
-
-    /* Hero */
-    .hero {
-      padding: 72px 0 64px;
-      border-bottom: 1.5px solid var(--rule-strong);
-    }
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 48px;
-      align-items: center;
-    }
-    .hero-grid > * { min-width: 0; }
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 16px;
-      flex-wrap: wrap;
-    }
-    .eyebrow .dot { width: 7px; height: 7px; background: var(--crimson); display: inline-block; flex-shrink: 0; }
-    h1 {
-      font-family: var(--font-display);
-      font-size: clamp(30px, 4.8vw, 56px);
-      line-height: 1.05;
-      letter-spacing: -0.03em;
-      margin-bottom: 18px;
-    }
-    .hero-sub {
-      font-size: 17px;
-      color: var(--muted);
-      max-width: 520px;
-      margin-bottom: 24px;
-    }
-    .hero-sub strong { color: var(--ink); font-weight: 600; }
-
-    /* Install bar */
-    .install-bar {
-      display: flex;
-      align-items: stretch;
-      border: 1.5px solid var(--rule-strong);
-      background: var(--surface);
-      max-width: 490px;
-      width: 100%;
-      min-width: 0;
-    }
-    .install-code {
-      flex: 1;
-      min-width: 0;
-      padding: 13px 14px;
-      font-family: var(--font-mono);
-      font-size: 13px;
-      white-space: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-    .install-code .p { color: var(--crimson); margin-right: 8px; user-select: none; }
-    .copy-btn {
-      background: var(--ink);
-      color: var(--bg);
-      border: none;
-      padding: 0 18px;
-      min-height: 44px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .copy-btn:hover { background: var(--pine); }
-    .hero-meta {
-      margin-top: 14px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px 16px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .hero-meta .ok { color: var(--pine); }
-    .hero-meta a { color: var(--ink); text-decoration: underline; }
-
-    /* Terminal */
-    .terminal {
-      background: #141413;
-      color: #F6F5F0;
-      border: 1.5px solid #141413;
-      box-shadow: 10px 10px 0 #DCDAD2;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      line-height: 1.55;
-      overflow: hidden;
-      min-width: 0;
-      max-width: 100%;
-    }
-    .term-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 9px 14px;
-      border-bottom: 1px solid #2A2A28;
-      font-size: 11px;
-      color: #9A9891;
-    }
-    .term-dots { display: flex; gap: 6px; }
-    .term-dots i { width: 8px; height: 8px; border-radius: 50%; background: #3A3A37; display: block; }
-    .term-body { padding: 18px 20px; white-space: pre; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-    .t-dim { color: #8A8882; }
-    .t-red { color: #EF4444; }
-    .t-pine { color: #4ADE80; }
-    .t-amber { color: #FBBF24; }
-    .t-bold { font-weight: 600; color: #FFFFFF; }
-
-    /* Sections */
-    section { padding: 64px 0; border-bottom: 1px solid var(--rule); }
-    .kicker {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--crimson);
-      margin-bottom: 10px;
-    }
-    h2 {
-      font-family: var(--font-display);
-      font-size: clamp(24px, 3.2vw, 36px);
-      line-height: 1.1;
-      letter-spacing: -0.02em;
-      margin-bottom: 28px;
-    }
-
-    /* 3-step Hands-Free grid with matching CLI screenshots */
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      border-top: 1.5px solid var(--rule-strong);
-      border-left: 1px solid var(--rule);
-    }
-    .step {
-      padding: 24px 22px 22px;
-      background: var(--surface);
-      border-right: 1px solid var(--rule);
-      border-bottom: 1px solid var(--rule);
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 18px;
-      min-width: 0;
-    }
-    .step-num {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--crimson);
-      letter-spacing: 0.08em;
-      margin-bottom: 8px;
-    }
-    .step h3 {
-      font-family: var(--font-display);
-      font-size: 19px;
-      margin-bottom: 8px;
-    }
-    .step p { font-size: 14px; color: var(--muted); }
-    .step code {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      background: var(--bg);
-      padding: 1px 5px;
-      color: var(--ink);
-    }
-    .mini-term {
-      background: #141413;
-      color: #F6F5F0;
-      border: 1px solid #141413;
-      box-shadow: 5px 5px 0 #DCDAD2;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.5;
-      overflow: hidden;
-      min-width: 0;
-      max-width: 100%;
-    }
-    .mini-term-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 6px 10px;
-      border-bottom: 1px solid #2A2A28;
-      font-size: 10px;
-      color: #9A9891;
-    }
-    .mini-term-dots { display: flex; gap: 4px; }
-    .mini-term-dots i { width: 6px; height: 6px; border-radius: 50%; background: #3A3A37; display: block; }
-    .mini-term-body {
-      padding: 12px 12px;
-      white-space: pre;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-    .t-cyan { color: #38BDF8; }
-
-    /* Agent Prompt Box */
-    .prompt-box {
-      position: relative;
-      background: #141413;
-      color: #F6F5F0;
-      padding: 22px 110px 22px 22px;
-      font-family: var(--font-mono);
-      font-size: 13px;
-      line-height: 1.65;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      border: 1.5px solid #141413;
-    }
-    .copy-inline {
-      position: absolute;
-      top: 14px;
-      right: 14px;
-      background: #2A2A28;
-      color: #F6F5F0;
-      border: 1px solid #454542;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      padding: 8px 14px;
-      min-height: 36px;
-      cursor: pointer;
-    }
-    .copy-inline:hover { background: var(--pine); border-color: var(--pine); }
-    .prompt-note {
-      margin-top: 14px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 10px 14px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .prompt-note code { overflow-wrap: anywhere; }
-    .prompt-note a { color: var(--ink); text-decoration: underline; }
-
-    /* Footer */
-    footer {
-      padding: 28px 0 calc(36px + env(safe-area-inset-bottom));
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .foot {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-    .foot-links { display: flex; gap: 16px; flex-wrap: wrap; }
-    .foot-links a:hover { color: var(--ink); text-decoration: underline; }
-
-    @media (max-width: 860px) {
-      .hero-grid, .steps { grid-template-columns: 1fr; }
-      .hero-grid { gap: 32px; }
-      .hero { padding: 40px 0 40px; }
-      section { padding: 44px 0; }
-      .terminal { box-shadow: 5px 5px 0 #DCDAD2; font-size: 11.5px; }
-      .term-body { padding: 14px; }
-      .prompt-box { padding: 56px 16px 18px; font-size: 12px; }
-      .copy-inline { top: 10px; right: 10px; }
-    }
-
-    @media (max-width: 600px) {
-      .wrap { padding: 0 16px; }
-      .hide-sm { display: none; }
-      .nav { height: 56px; }
-      .brand-group { gap: 8px; }
-      .brand { font-size: 14px; }
-      .npm-badge { font-size: 10px; }
-      .npm-badge-k, .npm-badge-v { padding: 3px 5px; }
-      .nav-cta { padding: 8px 12px; font-size: 11px; }
-      .hero-sub { font-size: 15.5px; }
-      .install-code { font-size: 12px; padding: 12px; }
-      .copy-btn { padding: 0 14px; }
-      .terminal { box-shadow: 4px 4px 0 #DCDAD2; font-size: 10.5px; }
-      .mini-term { box-shadow: 4px 4px 0 #DCDAD2; font-size: 10.5px; }
-      .step { padding: 20px 16px; }
-      .foot { flex-direction: column; align-items: flex-start; }
-    }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Review your privacy settings from a local terminal. Prepare a plan, check its destinations and handle account changes yourself.">
+  <title>Disappear · Local privacy review</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="Assistant guide">
+  <script src="copy.js" defer></script>
 </head>
 <body>
-
   <header>
     <div class="wrap nav">
       <div class="brand-group">
@@ -502,211 +24,96 @@
           </svg>
           <span>DISAPPEAR</span>
         </a>
-        <a href="https://www.npmjs.com/package/disappear-cli" target="_blank" rel="noopener" class="npm-badge" aria-label="disappear-cli on npm">
-          <span class="npm-badge-k">npm</span>
-          <span class="npm-badge-v" data-npm-ver>v2.0.8</span>
-        </a>
+        <span class="fork-badge"><span class="fork-badge-k">fork</span><span class="fork-badge-v">local</span></span>
       </div>
-      <nav class="nav-links">
-        <a href="#how" class="hide-sm">How it works</a>
-        <a href="https://github.com/agavish/disappear" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
-        <a href="#prompt" class="nav-cta">Hand to Agent</a>
+      <nav class="nav-links" aria-label="Main">
+        <a class="hide-sm" href="#how">How it works</a>
+        <a class="hide-sm" href="#prompt">Assistant guide</a>
+        <a class="nav-cta" href="https://github.com/yishaik/disappear">GitHub ↗</a>
       </nav>
     </div>
   </header>
-
   <main>
-    <!-- HERO -->
     <div class="hero">
       <div class="wrap hero-grid">
         <div>
-          <div class="eyebrow"><span class="dot"></span> Agentic Privacy CLI · 100% Local · 0 Deps</div>
-          <h1>Your AI agent cleans up your footprint. You only tap Approve.</h1>
-          <p class="hero-sub">
-            <strong>Disappear</strong> lets your AI agent (Claude Code, Antigravity, Codex, Cursor, Gemini) audit breaches,
-            draft GDPR emails, and pre-fill DSAR deletion forms <strong>hands-free</strong> — pausing strictly for your
-            approval before any Submit, Send, or Revoke.
-          </p>
-
+          <div class="eyebrow"><span class="dot"></span> Privacy CLI · Local fork</div>
+          <h1>Review your digital footprint.</h1>
+          <p class="hero-sub">Find reused passwords, review account access and prepare a private checklist. You decide which services to contact and make the changes yourself.</p>
           <div class="install-bar">
-            <div class="install-code"><span class="p">$</span>npm i -g disappear-cli &amp;&amp; disappear</div>
-            <button class="copy-btn" data-copy="npm i -g disappear-cli && disappear">Copy</button>
+            <div class="install-code"><span class="p">$</span><span id="doctor">node cli/disappear.js doctor --offline</span></div>
+            <button type="button" class="copy-btn" data-copy="doctor" aria-live="polite">Copy</button>
           </div>
-
           <div class="hero-meta">
-            <span><span class="ok">●</span> 0 cloud storage</span>
-            <span><span class="ok">●</span> 0 passwords sent to LLMs</span>
-            <span><a href="https://www.npmjs.com/package/disappear-cli" target="_blank" rel="noopener">npm ↗</a></span>
-            <span><a href="/SKILL.md">SKILL.md</a></span>
-            <span><a href="/llms.txt">llms.txt</a></span>
+            <span>Run from the <a href="https://github.com/yishaik/disappear#readme">fork checkout ↗</a></span>
+            <span><span class="ok">●</span> Node.js 22, 24 or 26</span>
           </div>
         </div>
-
-        <div class="terminal" aria-label="Disappear hands-free agentic loop preview">
+        <div class="terminal" aria-label="Example local session">
           <div class="term-head">
             <div class="term-dots"><i></i><i></i><i></i></div>
-            <span>disappear · hands-free + hitl</span>
+            <span>disappear · example session</span>
           </div>
-          <div class="term-body"><span class="t-dim">┌</span> <span class="t-bold">DISAPPEAR</span> <span class="t-dim">· AGENTIC PRIVACY CLI</span>
-<span class="t-dim">─────────────────────────────────────────</span>
-     <span class="t-bold">▄▄▄▄▄</span>    <span class="t-red">●</span>   <span class="t-bold">Hands-free for agents.</span>
-   <span class="t-bold">▄█▀   ▀█▄</span>      <span class="t-dim">HITL for approvals only.</span>
-   <span class="t-bold">██     ██</span>
-  <span class="t-bold">▄█▀     ▀█▄</span>     <span class="t-pine">● Local · 0 Deps · Gated</span>
- <span class="t-bold">████  ███  ████</span>
-    <span class="t-pine">━━━━━━━━━━━</span>
-<span class="t-dim">─────────────────────────────────────────</span>
+          <div class="term-body"><span class="t-dim">$</span> node cli/disappear.js plan --offline --out plan.json
 
-<span class="t-dim">$</span> disappear runbook --plan plan.json --json
-<span class="t-pine">✔</span> 6 GDPR drafts staged in Gmail
-<span class="t-pine">✔</span> 4 DSAR forms pre-filled in browser
-<span class="t-pine">✔</span> Stopped before Submit · 0 raw secrets
+<span class="t-bold">Google Results About You</span>
+Review monitoring settings
 
-<span class="t-dim">$</span> disappear next --json
-<span class="t-amber">[AWAITING APPROVAL]</span> Bonobos · OneTrust DSAR
-Approve batch submit? <span class="t-bold">[y/N]_</span></div>
+<span class="t-dim">$</span> node cli/disappear.js act --plan plan.json --offline --dry-run
+
+<span class="t-pine">Local fixes: 0</span>
+<span class="t-pine">Browser handoffs: 0</span>
+Dry-Run: true</div>
         </div>
       </div>
     </div>
-
-    <!-- HOW HANDS-FREE WORKS -->
     <section id="how">
       <div class="wrap">
-        <div class="kicker">2-Phase Agentic HITL</div>
-        <h2>Zero busywork. Zero accidental deletions.</h2>
-
+        <div class="kicker">The workflow</div>
+        <h2>From a local check to a decision</h2>
         <div class="steps">
-          <div class="step">
+          <article class="step">
             <div>
-              <div class="step-num">01 · LOCAL AUDIT</div>
-              <h3>Agent maps your risk</h3>
-              <p>
-                Runs <code>scan</code>, <code>workspace</code>, and <code>triage-csv</code> locally — collapsing 134 breach alerts
-                into the ~8 actions that cut 80%+ takeover risk. Passwords stay hashed in memory.
-              </p>
+              <div class="step-num">01 · CHECK</div>
+              <h3>Start offline</h3>
+              <p>Use <code>audit</code> for local settings. A password export contains plaintext secrets. Keep it in a private folder outside the repository and away from assistants.</p>
             </div>
-            <div class="mini-term" aria-label="CLI screenshot: local audit and Minimum-Cut password triage">
-              <div class="mini-term-head">
-                <div class="mini-term-dots"><i></i><i></i><i></i></div>
-                <span>01 · audit + triage</span>
-              </div>
-              <div class="mini-term-body"><span class="t-dim">$</span> disappear triage-csv export.csv
-<span class="t-pine">[SHIELD 82%]</span> <span class="t-pine">████████████████</span><span class="t-dim">░░░░</span>
-<span class="t-pine">✔</span> 134 logins → <span class="t-bold">8 Crown Jewels</span>
-<span class="t-pine">✔</span> Risk cut: <span class="t-bold">84%</span> · Leaks: <span class="t-bold">0</span>
-<span class="t-cyan">[BREACH]</span> Bonobos · Parkmobile
-<span class="t-cyan">[OAUTH]</span>  Trimbox (stale 18mo)</div>
-            </div>
-          </div>
-
-          <div class="step">
+          </article>
+          <article class="step">
             <div>
-              <div class="step-num">02 · HANDS-FREE PREP</div>
-              <h3>Agent preps every removal</h3>
-              <p>
-                Compiles <code>runbook --json</code> and loops via <code>next</code> — drafting GDPR/CCPA emails in Gmail and
-                pre-filling OneTrust/DSAR forms in your browser, stopping right before Submit.
-              </p>
+              <div class="step-num">02 · REVIEW</div>
+              <h3>Inspect the plan</h3>
+              <p>Use <code>runbook</code> for a local preview. Check the account, destination and potential impact. Every proposed action starts unapproved.</p>
             </div>
-            <div class="mini-term" aria-label="CLI screenshot: hands-free runbook and next loop">
-              <div class="mini-term-head">
-                <div class="mini-term-dots"><i></i><i></i><i></i></div>
-                <span>02 · runbook → next</span>
-              </div>
-              <div class="mini-term-body"><span class="t-dim">$</span> disappear next --json
-<span class="t-cyan">[ONETRUST_DSAR]</span> <span class="t-bold">Bonobos</span>
- • Open OneTrust webform
- • Select "Delete my data"
- • Pre-fill name &amp; email
-<span class="t-amber">■ STOP BEFORE SUBMIT</span>
-<span class="t-dim">$</span> disappear mark bonobos awaiting_approval</div>
-            </div>
-          </div>
-
-          <div class="step">
+          </article>
+          <article class="step">
             <div>
-              <div class="step-num">03 · HITL APPROVAL</div>
-              <h3>You approve once</h3>
-              <p>
-                Review one compact table of <code>awaiting_approval</code> items and tap Approve. Your agent submits only
-                what you approve and tracks 30-day statutory deadlines via <code>mark</code>.
-              </p>
+              <div class="step-num">03 · DECIDE</div>
+              <h3>Stay in control</h3>
+              <p>Live checks can disclose data to providers. Check every address on the official site before you send a request. Handle account changes in your own browser.</p>
             </div>
-            <div class="mini-term" aria-label="CLI screenshot: HITL approval gate and statutory deadline tracking">
-              <div class="mini-term-head">
-                <div class="mini-term-dots"><i></i><i></i><i></i></div>
-                <span>03 · hitl approve → mark</span>
-              </div>
-              <div class="mini-term-body"><span class="t-amber">[AWAITING APPROVAL · 3 ITEMS]</span>
- #1 Bonobos    · OneTrust DSAR
- #2 Whitepages · Gmail Draft
- #3 Trimbox    · Google OAuth
-Approve batch? <span class="t-bold">y</span>
-<span class="t-pine">✔</span> Submitted · Follow-up: <span class="t-bold">30d</span>
-<span class="t-dim">Saved ~/.disappear/state.json</span></div>
-            </div>
-          </div>
+          </article>
         </div>
       </div>
     </section>
-
-    <!-- HAND TO AGENT -->
     <section id="prompt">
       <div class="wrap">
-        <div class="kicker">Get Started</div>
-        <h2>Paste into your AI agent and walk away.</h2>
-
-        <div class="prompt-box">Help me clean up my digital footprint using https://disappear.gavish.ai (repo: https://github.com/agavish/disappear).
-Read SKILL.md first. Run `disappear doctor --json`, `disappear audit --json`, and `disappear scan &lt;email&gt; --json`, then compile `disappear runbook --json`.
-Loop through `disappear next --json` hands-free — create reversible Gmail drafts and pre-fill DSAR/OAuth forms in my browser, stopping before Submit/Send/Revoke, mark each `awaiting_approval`, and ping me ONLY for HITL approvals. Never ask me for raw passwords or keys.<button class="copy-inline" data-copy="Help me clean up my digital footprint using https://disappear.gavish.ai (repo: https://github.com/agavish/disappear).
-Read SKILL.md first. Run `disappear doctor --json`, `disappear audit --json`, and `disappear scan <email> --json`, then compile `disappear runbook --json`.
-Loop through `disappear next --json` hands-free — create reversible Gmail drafts and pre-fill DSAR/OAuth forms in my browser, stopping before Submit/Send/Revoke, mark each `awaiting_approval`, and ping me ONLY for HITL approvals. Never ask me for raw passwords or keys.">Copy</button></div>
-
-        <div class="prompt-note">
-          <span>Zero-install agent test: <code>npx -y disappear-cli doctor --json</code></span>
-          <span>
-            <a href="https://github.com/agavish/disappear/blob/main/PROMPT.md" target="_blank" rel="noopener">Full 8-Phase Prompt ↗</a> ·
-            <a href="https://github.com/agavish/disappear/blob/main/SKILL.md" target="_blank" rel="noopener">SKILL.md ↗</a>
-          </span>
-        </div>
+        <div class="kicker">Optional assistant</div>
+        <h2>Share a redacted summary</h2>
+        <div class="prompt-box"><span id="instructions">Use only my redacted summary. Prioritize the findings, separate completed checks from unknowns and explain what I should verify. Leave external tools closed. Stop after the local preview.</span><button type="button" class="copy-inline" data-copy="instructions" aria-live="polite">Copy</button></div>
+        <div class="prompt-note">Keep passwords, email addresses, exports and full plans private. <a href="SKILL.md">Read the assistant guide</a></div>
       </div>
     </section>
   </main>
-
   <footer>
     <div class="wrap foot">
-      <span>DISAPPEAR · MIT License · 100% Local · 0 Dependencies</span>
+      <span>DISAPPEAR · MIT License · Original work by Adam Gavish</span>
       <div class="foot-links">
-        <a href="https://github.com/agavish/disappear" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://www.npmjs.com/package/disappear-cli" target="_blank" rel="noopener">npm</a>
-        <a href="/SKILL.md">SKILL.md</a>
-        <a href="/llms.txt">llms.txt</a>
-        <a href="/llms-full.txt">llms-full.txt</a>
+        <a href="https://github.com/yishaik/disappear">Fork</a>
+        <a href="https://github.com/agavish/disappear">Original project</a>
+        <a href="llms.txt">llms.txt</a>
       </div>
     </div>
   </footer>
-
-  <script>
-    document.querySelectorAll('[data-copy]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const text = btn.getAttribute('data-copy');
-        try {
-          await navigator.clipboard.writeText(text);
-          const prev = btn.textContent;
-          btn.textContent = 'Copied';
-          setTimeout(() => { btn.textContent = prev; }, 1600);
-        } catch { /* clipboard unavailable */ }
-      });
-    });
-
-    fetch('https://registry.npmjs.org/disappear-cli/latest')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((pkg) => {
-        const v = pkg && typeof pkg.version === 'string' && /^\d+\.\d+\.\d+(-[a-z0-9.]+)?$/i.test(pkg.version) ? pkg.version : '';
-        if (!v) return;
-        document.querySelectorAll('[data-npm-ver]').forEach((el) => { el.textContent = `v${v}`; });
-      })
-      .catch(() => {});
-  </script>
 </body>
 </html>

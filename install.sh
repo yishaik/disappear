@@ -1,45 +1,31 @@
 #!/usr/bin/env bash
+# Offline installer for a reviewed Git checkout. No fallback to the public npm package.
 set -euo pipefail
 umask 077
-
-VERSION="${DISAPPEAR_VERSION:-v2.0.1}"
-INSTALL_DIR="${HOME}/.disappear/app"
-BIN_DIR="${HOME}/.local/bin"
-
-if ! command -v node >/dev/null 2>&1; then
-  echo "Error: Node.js 20+ is required. Install from https://nodejs.org" >&2
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+node -e 'if (![22,24,26].includes(Number(process.versions.node.split(".")[0]))) {console.error("Use Node.js 22, 24 or 26 LTS"); process.exit(1)}'
+rev="$(git rev-parse --verify 'HEAD^{commit}')"
+if [[ -n "${1:-}" && "$1" != "$rev" ]]; then
+  echo "HEAD differs from the requested commit" >&2
   exit 1
 fi
-if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
-  echo "Error: Node.js 20+ is required (found $(node -v))." >&2
+git diff --quiet HEAD -- backend cli shared playbooks package.json PROMPT.md PROMPTS_BY_ROLE.md install.sh || {
+  echo "Commit or set aside local runtime edits before installing" >&2
+  exit 1
+}
+base="$HOME/.local/share/disappear-local"
+bin="$HOME/.local/bin"
+mkdir -p "$bin" "$base"
+target="$bin/disappear-local"
+if [[ -e "$target" || -L "$target" ]]; then
+  echo "A local launcher already exists at $target. Leaving it untouched." >&2
   exit 1
 fi
-
-STAGE_DIR="$(mktemp -d)"
-trap 'rm -rf "${STAGE_DIR}"' EXIT
-
-echo "Installing Disappear (${VERSION}, 0 dependencies) into ${INSTALL_DIR}..."
-TARBALL_URL="https://github.com/agavish/disappear/archive/refs/heads/main.tar.gz"
-if [[ "${VERSION}" != "main" ]]; then
-  # Fall back cleanly to main if tag has not been pushed yet
-  if curl -fsSLI "https://github.com/agavish/disappear/archive/refs/tags/${VERSION}.tar.gz" >/dev/null 2>&1; then
-    TARBALL_URL="https://github.com/agavish/disappear/archive/refs/tags/${VERSION}.tar.gz"
-  fi
-fi
-
-curl -fsSL "${TARBALL_URL}" | tar -xz -C "${STAGE_DIR}" --strip-components=1
-chmod +x "${STAGE_DIR}/cli/disappear.js"
-
-mkdir -p "$(dirname "${INSTALL_DIR}")" "${BIN_DIR}"
-rm -rf "${INSTALL_DIR}.prev"
-[[ -d "${INSTALL_DIR}" ]] && mv "${INSTALL_DIR}" "${INSTALL_DIR}.prev"
-mv "${STAGE_DIR}" "${INSTALL_DIR}"
-rm -rf "${INSTALL_DIR}.prev"
-ln -sf "${INSTALL_DIR}/cli/disappear.js" "${BIN_DIR}/disappear"
-
-echo ""
-echo "Disappear installed cleanly!"
-echo "  Run: disappear"
-if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
-  echo "  Add to PATH: export PATH=\"\$HOME/.local/bin:\$PATH\""
-fi
+stage="$(mktemp -d "$base/$rev.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+git archive "$rev" backend cli shared playbooks package.json PROMPT.md PROMPTS_BY_ROLE.md LICENSE | tar -x -C "$stage"
+chmod 700 "$stage/cli/disappear.js"
+node "$stage/cli/disappear.js" --version
+ln -s "$stage/cli/disappear.js" "$target"
+trap - EXIT
+printf 'Installed %s at %s\n' "$rev" "$target"
